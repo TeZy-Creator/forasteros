@@ -245,6 +245,19 @@ body.debug::after { content: ''; position: fixed; inset: 0; pointer-events: none
 @keyframes hpPulse { from { filter: brightness(.88); } to { filter: brightness(1.32); } }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 
+/* ============ TOUCH CONTROLS ============ */
+#touch { display: none; }
+body.touch-device.in-game #touch { display: block; }
+body.touch-device #hints { display: none; }
+body.touch-device.in-game .hint-esc { display: none; }
+#touch-stick { position: absolute; left: max(22px, env(safe-area-inset-left)); bottom: max(22px, env(safe-area-inset-bottom)); width: 132px; height: 132px; border-radius: 50%; background: radial-gradient(circle, rgba(240,230,210,.08) 0%, rgba(240,230,210,.16) 62%, rgba(240,230,210,.05) 100%); border: 1px solid rgba(240,230,210,.28); pointer-events: auto; touch-action: none; }
+#touch-stick i { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, rgba(255,180,90,.9), rgba(190,80,35,.82)); border: 1px solid rgba(255,220,170,.55); box-shadow: 0 0 18px rgba(255,138,58,.25); transition: transform .05s linear; }
+#touch-actions { position: absolute; right: max(20px, env(safe-area-inset-right)); bottom: max(22px, env(safe-area-inset-bottom)); display: flex; align-items: flex-end; gap: 14px; pointer-events: none; }
+#touch-actions button { pointer-events: auto; touch-action: none; width: 86px; height: 86px; border-radius: 50%; border: 1px solid rgba(240,230,210,.34); background: rgba(8,12,18,.55); color: var(--bone); font: 700 14px var(--font-ui); letter-spacing: .08em; text-shadow: 0 1px 3px #000; }
+#touch-atk { width: 100px !important; height: 100px !important; background: radial-gradient(circle at 35% 30%, rgba(255,150,60,.55), rgba(140,40,20,.62)) !important; border-color: rgba(255,190,120,.6) !important; }
+#touch-actions button:active { filter: brightness(1.35); transform: scale(.96); }
+#touch-pause { position: absolute; top: max(12px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: 54px; height: 34px; pointer-events: auto; touch-action: none; border: 1px solid rgba(240,230,210,.28); background: rgba(8,12,18,.6); color: var(--bone); font: 700 13px var(--font-ui); letter-spacing: .12em; border-radius: 4px; }
+
 /* ============ RESPONSIVE ============ */
 @media (max-width: 1280px) {
   #menu { padding: 22px 32px 18px 38px; }
@@ -277,4 +290,28 @@ body.debug::after { content: ''; position: fixed; inset: 0; pointer-events: none
   .hud-center { display: none; }
   .controls { display: none; }
   .menu-credit { display: none; }
+}
+
+/* Phones in landscape: compact HUD, scrollable menu, larger tap targets */
+@media (pointer: coarse), (max-width: 760px) {
+  #menu { overflow-y: auto; padding: 14px 16px 16px; -webkit-overflow-scrolling: touch; }
+  .menu-top { flex-wrap: wrap; gap: 8px; }
+  .menu-copy { width: 100%; }
+  .title { font-size: clamp(40px, 10vw, 72px); }
+  .tagline { font-size: 18px; }
+  .story { font-size: 14px; -webkit-line-clamp: 3; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+  .mode-card { padding: 10px 12px; min-height: 58px; }
+  .mode-cta { display: none; }
+  .menu-foot { display: none; }
+  .controls { display: none; }
+  .hud-top { padding: 10px 12px 0; gap: 8px; }
+  .hud-left { width: 200px; }
+  .hud-right { display: none; }
+  .pcard { padding: 5px 8px; }
+  .pc-name { font-size: 13px; }
+  .pc-weapon { font-size: 11px; }
+  .hp-text { font-size: 12px; }
+  .tool-btn { padding: 7px 10px; font-size: 12px; }
+  #bossbar { top: 64px; width: min(92vw, 460px); }
+  .panel { width: min(92vw, 460px); padding: 22px 20px; }
 }

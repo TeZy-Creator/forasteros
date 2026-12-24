@@ -23,7 +23,7 @@ class ParticleSystem {
         void main(){
           vColor = aColor; vAlpha = aAlpha;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = aSize * uScale / max(0.2, -mv.z);
+          gl_PointSize = min(aSize * uScale / max(0.2, -mv.z), 220.0);
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: /* glsl */`
@@ -97,6 +97,7 @@ export class Vfx {
     }
     this.ambientAcc = 0;
     this.ringGeo = rg;
+    this.density = 1;
   }
 
   setScale(px) {
@@ -104,11 +105,20 @@ export class Vfx {
     this.dust.mat.uniforms.uScale.value = px;
   }
 
+  // Particle density controlled by the adaptive quality system.
+  setDensity(d) {
+    this.density = Math.max(0.1, Math.min(1.25, Number(d) || 1));
+  }
+
+  _count(n) {
+    return Math.max(1, Math.round(n * this.density));
+  }
+
   color(hex) { _c.set(hex); return _c; }
 
   sparks(pos, opts = {}) {
     const colors = opts.colors || [0xffc06a, 0xff7a2a, 0xffe6a8];
-    const count = opts.count || 14;
+    const count = this._count(opts.count || 14);
     const speed = opts.speed || 6;
     for (let i = 0; i < count; i++) {
       const c = this.color(colors[(Math.random() * colors.length) | 0]);
@@ -127,7 +137,7 @@ export class Vfx {
   }
 
   dustBurst(pos, opts = {}) {
-    const count = opts.count || 12, radius = opts.radius || 0.3, color = opts.color || 0x9a8d7d;
+    const count = this._count(opts.count || 12), radius = opts.radius || 0.3, color = opts.color || 0x9a8d7d;
     const c = this.color(color);
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2 + Math.random() * 0.6;
@@ -189,9 +199,10 @@ export class Vfx {
 
   update(dt, elapsed) {
     // ambient embers & fireflies drifting across the plaza
+    const ambStep = 0.09 / Math.max(0.25, this.density);
     this.ambientAcc += dt;
-    while (this.ambientAcc > 0.09) {
-      this.ambientAcc -= 0.09;
+    while (this.ambientAcc > ambStep) {
+      this.ambientAcc -= ambStep;
       const a = Math.random() * Math.PI * 2, rr = 4 + Math.random() * 22;
       const teal = Math.random() < 0.28;
       const c = this.color(teal ? 0x56e0d0 : 0xff8a3a);

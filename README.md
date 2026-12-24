@@ -21,8 +21,8 @@ npm run preview    # sirve dist/ en http://127.0.0.1:4173
 
 ## 🌐 Versión en vivo
 
-**GitHub Pages:** https://tezylover.github.io/forasteros/  
-*(Se despliega automáticamente con `npm run deploy`; la primera vez requiere `gh repo create` y habilitar Pages en el repositorio.)*
+**GitHub Pages:** https://tezy-creator.github.io/forasteros/  
+*(Se actualiza con `npm run deploy`, que compila y publica `dist/` en la rama `gh-pages`.)*
 
 ## 🕹️ Controles
 
@@ -35,6 +35,8 @@ npm run preview    # sirve dist/ en http://127.0.0.1:4173
 | Silenciar | `M` | — | — |
 
 **Mandos:** el mando 0 controla a Mara y el mando 1 a Iker. En solitario se juega con las teclas de Mara o con el mando 0.
+
+**Pantallas táctiles:** en móvil y tableta aparecen un joystick virtual, botones de **atacar**, **esquivar** y **pausa**. Los controles táctiles solo se muestran en dispositivos con pantalla táctil durante la partida.
 
 ## 📜 Rondas y armas (campaña de 6 rondas + modo infinito)
 
@@ -58,10 +60,47 @@ npm run preview    # sirve dist/ en http://127.0.0.1:4173
 
 ## 📊 Gráficos y rendimiento
 
-- Render HDR con postprocesado: bloom, gradación teal/carmesí, viñeta, grano y borde rojo al recibir daño.
-- Sombras dinámicas, niebla volumétrica por color, cielo procedural con luna de sangre, estrellas y nubes, y plaza amurallada completa (iglesia, casas, pozo, puesto, carreta, faroles y hogueras).
-- El botón **GRÁFICOS** del menú alterna entre *Altos* y *Rendimiento* (menos resolución, sin MSAA y con menos luces). También se puede forzar con `?calidad=rendimiento`.
-- Vistas de depuración con `?vista=mapa`, `?vista=personajes` y `?vista=armas`.
+Un solo render Three.js (WebGL 2, PBR con `MeshStandardMaterial`, entorno HDR/IBL procedural, ACES, sombras, AO selectivo y postprocesado) con cuatro niveles de calidad y un modo automático.
+
+| Nivel | Resolución de render | Sombras | AO / reflejos | Postprocesado | Partículas / vegetación / niebla / antorchas |
+| --- | --- | --- | --- | --- | --- |
+| **ULTRA** | 1.0× (DPR hasta 2, MSAA 4×) | 2048, PCF | AO por contacto, reflejos HDR 100 % | Bloom, gradación, grano, viñeta, CA suave | 100 % / 100 % / 100 % / 6 |
+| **ALTO** | 1.0× (DPR hasta 1.5, MSAA 2×) | 1536, PCF | AO por contacto, reflejos 80 % | Bloom y gradación | 85 % / 75 % / 80 % / 6 |
+| **BALANCEADO** | 0.9× (DPR hasta 1.25, sin MSAA) | 1024, PCF | Sin AO, reflejos 50 % | Bloom suave y gradación | 65 % / 50 % / 55 % / 4 |
+| **RENDIMIENTO** (LOW) | 0.68× (DPR 1) | 512, sombra básica | Sin AO, sin reflejos | Solo gradación (sin bloom ni grano) | 35 % / 25 % / 25 % / 3 |
+
+- **Modo automático (por defecto):** el nivel inicial sale solo de pistas del dispositivo (memoria, pantalla táctil). Después, el ajuste se decide con tiempos de frame reales medidos con `requestAnimationFrame`: ventanas de 1,2 s, percentil 95, histéresis, rachas de ventanas buenas o malas y tiempos de espera entre cambios. Si el rendimiento baja, avisa con «Gráficos ajustados: …». No usa el modelo de GPU ni el user-agent para decidir los cambios.
+- **Botón GRÁFICOS del menú:** AUTOMÁTICO → ULTRA → ALTO → BALANCEADO → RENDIMIENTO → AUTOMÁTICO.
+- **URL:** `?calidad=ultra|alto|balanceado|rendimiento|auto` fija el nivel (también acepta `high`, `balanced`, `low`, `bajo`, `medio`…). `?fps=1` muestra un contador de FPS y milisegundos.
+- **Vistas de depuración:** `?vista=mapa`, `?vista=personajes` y `?vista=armas`.
+- **Texto y efectos:** HDR con bloom, gradación teal/carmesí, viñeta y borde rojo al recibir daño; sombras dinámicas, niebla por color, cielo procedural con luna de sangre, estrellas y nubes, y plaza amurallada completa.
+- **Qué cambia cada nivel:** resolución de render, DPR, tipo y resolución de sombra, oclusión ambiental de contacto, reflejos (mapa de entorno y agua/charco), postprocesado, densidad de partículas, vegetación, niebla, luces de antorcha, capa lejana (LOD), complejidad del shader de cielo, anisotropía de texturas y mapas de relieve.
+
+### Optimizaciones aplicadas
+
+- Mundo estático fusionado por material: la aldea pasa de 2806 a ~258 mallas (137 lotes) y la capa lejana de 110 a 5.
+- Brillos decorativos (ventanas, faroles, braseros): 143 sprites → un solo `Points` aditivo.
+- Personajes: los materiales por color se consolidan en ~7 materiales por categoría con color por vértice, y cada articulación rígida se fusiona; una malla de personaje pasa de 82 a 33 mallas sin perder colores ni animación.
+- Vegetación con `InstancedMesh` y LOD, shader de cielo con complejidad variable, entorno HDR generado con PMREM, partículas con tope de tamaño y densidad escalable, HUD limitado a ~12,5 Hz.
+- Recursos con liberación explícita (geometrías fusionadas, materiales y armas al destruir enemigos).
+
+### Rendimiento medido
+
+Escritorio real: **AMD Radeon RX 550 4 GB**, Chrome headless 1600×900, DPR 1, vía `npm run benchmark` (ventanas de 5 s en menú y 8 s en partida):
+
+| Nivel | Menú FPS | Partida FPS | 1 % low partida | p95 partida | CPU JS/frame | Draw calls |
+| --- | --- | --- | --- | --- | --- | --- |
+| ULTRA | 50.7 | 47.6 | 20.2 | 34.2 ms | 2.6 ms | 592 |
+| ALTO | 55.5 | 50.2 | 20 | 33.6 ms | 2.4 ms | 541 |
+| BALANCEADO | 60.2 | 59.0 | 30 (un pico aislado) | 17.5 ms | 2.0 ms | 573 |
+| RENDIMIENTO | 60.1 | 59.0 | 30.1 (un pico aislado) | 17.0 ms | 1.8 ms | 547 |
+| AUTOMÁTICO | — | 59.2 | — | — | — | Terminó en RENDIMIENTO |
+
+- Memoria JS: 47–67 MB. Arranque: ~2,8 s (la primera vez ~10 s por caché de shaders).
+- Repetida la medida con el equipo en uso (otras ventanas de Chrome abiertas en el mismo escritorio), la partida dio 42–56 fps por nivel y 3,3–3,7 ms de CPU; el modo automático terminó igual en RENDIMIENTO (53–60 fps). Los valores dependen de la carga del equipo.
+- El tiempo de GPU no se reporta porque el navegador no lo expone de forma fiable; la columna de CPU es el tiempo JS del frame.
+- **Móvil:** solo hay emulación (misma máquina, Chrome con CPU ralentizada ×4 y ventana 844×390 a DPR 2,5 vía `npm run benchmark:mobile`). Dio 28–40 fps de media en partida con p95 de 50–83 ms y el modo automático se quedó en RENDIMIENTO (44 fps). **No se probó en ningún Android físico**, así que estos datos no sustituyen una medida real; tampoco hay medida en portátil con GPU integrada.
+- No hay assets de Blender en el proyecto: todo el arte es procedural, así que no se aplicó el flujo de bake/LOD de Blender.
 
 ## 🏗️ Estructura del proyecto
 
@@ -87,7 +126,11 @@ Los scripts usan Playwright con Chrome instalado en `C:/Program Files/Google/Chr
 npm run dev
 npm run verify     # 85 comprobaciones funcionales (combate, rondas, jefe, coop, pausa, infinito, audio, UI)
 npm run capture    # regenera las imágenes de progreso/
+npm run benchmark        # FPS por nivel en escritorio (Chrome headless 1600×900)
+npm run benchmark:mobile # emulación móvil (CPU ×4, DPR 2,625)
 ```
+
+Los benchmarks guardan capturas equivalentes por nivel, `results.json` y el resultado del modo automático en `%TEMP%/forasteros-bench/desktop` y `%TEMP%/forasteros-bench/mobile-emulated`.
 
 `scripts/verify.mjs` cubre: carga del menú, inicio en coop y en solitario, movimiento y ataque con teclado real, combinación de rondas y armas, invocaciones y muerte del jefe, victoria, derrota y reintento, reanimación cooperativa, frascos, pausa, botones de calidad y sonido, vistas de depuración, modo infinito (2P y 1P), progresión de rondas generadas, jefe cíclico, record persistence, y mucho más.
 

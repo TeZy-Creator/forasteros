@@ -334,7 +334,11 @@ export class Enemy {
     this.hp = this.maxHp;
     // Damage keeps climbing in endless mode but caps at round 13 so late runs stay fair.
     const dmgScale = 1 + Math.min(Math.max(0, round - 1), 12) * 0.05;
-    this.dmg = info.dmg * dmgScale * this.wInfo.dmgMul * (solo ? 0.84 : 1) * (opts.dmgMul || 1);
+    // Base round-scaled damage; the per-weapon multiplier is applied when striking.
+    // Round modifiers top out at the round-13 value (+3%) so late endless hits stay fair.
+    const modDmg = 1 + Math.min(Math.max(0, (opts.dmgMul || 1) - 1), 0.03);
+    this.dmg = info.dmg * dmgScale * modDmg * (solo ? 0.84 : 1);
+    this.weaponDmgMul = this.wInfo.dmgMul || 1;
     this.speed = info.speed * (1 + Math.min(round, 6) * 0.018);
     this.radius = info.radius;
     this.scale = this.arch.scale || 1;
@@ -454,7 +458,7 @@ export class Enemy {
     if (this.atkType === 'throw') {
       if (target && !target.dead) {
         const sx = this.x + Math.sin(this.yaw) * 0.55, sz = this.z + Math.cos(this.yaw) * 0.55;
-        g.projectiles.push(new EnemyProjectile(g, sx, 1.55, sz, target, this.dmg, this));
+        g.projectiles.push(new EnemyProjectile(g, sx, 1.55, sz, target, this.dmg * this.weaponDmgMul, this));
         g.audio.throwBottle();
       }
       return;
@@ -480,7 +484,7 @@ export class Enemy {
         if (Math.abs(angleDiff(ang, yaw)) > arc / 2 + 0.22) continue;
       }
       const dir = { x: d > 0.01 ? dx / d : Math.sin(yaw), z: d > 0.01 ? dz / d : Math.cos(yaw) };
-      p.takeDamage(this.dmg, this, dir, bossSlam ? 7.2 : (this.type === 'brute' ? 5.2 : 4.2));
+      p.takeDamage(this.dmg * this.weaponDmgMul, this, dir, bossSlam ? 7.2 : (this.type === 'brute' ? 5.2 : 4.2));
       if (p.dead) { /* handled by game */ }
     }
     if (bossSlam) {
@@ -696,7 +700,7 @@ export class Enemy {
           if (!p.active || p.dead || this.chargeHit.has(p)) continue;
           if (Math.hypot(p.x - this.x, p.z - this.z) < this.radius + p.radius + 0.25) {
             this.chargeHit.add(p);
-            p.takeDamage(this.dmg * 1.05, this, { x: this.chargeDirX, z: this.chargeDirZ }, 9.5);
+            p.takeDamage(this.dmg * this.weaponDmgMul * 1.05, this, { x: this.chargeDirX, z: this.chargeDirZ }, 9.5);
             this.game.vfx.sparks({ x: p.x, y: 1.1, z: p.z }, { count: 16, colors: [0xffc27a, 0xff5a2a], speed: 6.5, up: 2.4 });
           }
         }

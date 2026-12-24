@@ -4,6 +4,7 @@ import { HERO_MARA, HERO_IKER, makeEnemyArchetype } from './entities/presets.js'
 import { createRig, updateRigPose, updateRigEffects } from './entities/rig.js';
 import { WEAPON_NAMES } from './entities/weapons.js';
 import { Ui } from './ui.js';
+import { qualityLabel, QUALITY_NAMES } from './core/render.js';
 
 export const ROUNDS = [
   { title: 'El recibimiento', weapon: 'fists', desc: 'Los vecinos te reciben a golpes. Responde con los puños.', enemies: [['brawler', 9]] },
@@ -94,7 +95,11 @@ export class Game {
     this.cam = { pos: new THREE.Vector3(3.2, 17.6, 67.5), look: new THREE.Vector3(-4.6, 7.2, -24) };
     this.camSnap = false;
     this.debugView = null; this.debugT = 0; this.debugGroup = null; this.debugRigs = [];
-    this.quality = sys.quality || 'alta';
+    this.qualityMode = sys.qualityMode || 'auto';
+    this.tier = sys.tier || 'balanced';
+    this.touch = { stickId: null, mx: 0, mz: 0, atk: false, dash: false };
+    this.touchAtkEdge = false; this.touchDashEdge = false;
+    this.aoItems = [];
     this.pickupMats = {
       body: new THREE.MeshStandardMaterial({ color: 0x0c3a24, emissive: 0x5cff9c, emissiveIntensity: 2.3, roughness: 0.25, metalness: 0.1 }),
       neck: new THREE.MeshStandardMaterial({ color: 0x143a2a, emissive: 0x2a7a4a, emissiveIntensity: 0.9, roughness: 0.4 }),
@@ -121,6 +126,48 @@ export class Game {
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => { this.keys.clear(); if (this.state === 'playing' || this.state === 'clear') this.togglePause(true); });
     document.addEventListener('visibilitychange', () => { if (document.hidden && (this.state === 'playing' || this.state === 'clear')) this.togglePause(true); });
+    this.bindTouch();
+  }
+
+  // Minimal touchscreen controls for phones/tablets: virtual stick + attack/dash + pause.
+  bindTouch() {
+    const stick = document.getElementById('touch-stick');
+    const knob = stick && stick.querySelector('i');
+    const atk = document.getElementById('touch-atk');
+    const dash = document.getElementById('touch-dash');
+    const pause = document.getElementById('touch-pause');
+    if (!stick || !atk || !dash) return;
+    const t = this.touch;
+    const RADIUS = 44;
+    const setStick = (e) => {
+      const r = stick.getBoundingClientRect();
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      let dx = e.clientX - cx, dy = e.clientY - cy;
+      const len = Math.hypot(dx, dy);
+      if (len > RADIUS) { dx *= RADIUS / len; dy *= RADIUS / len; }
+      t.mx = dx / RADIUS; t.mz = dy / RADIUS;
+      if (knob) knob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+    };
+    stick.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); t.stickId = e.pointerId;
+      try { stick.setPointerCapture(e.pointerId); } catch { /* noop */ }
+      setStick(e);
+    });
+    stick.addEventListener('pointermove', (e) => { if (t.stickId === e.pointerId) setStick(e); });
+    const endStick = (e) => {
+      if (t.stickId !== e.pointerId) return;
+      t.stickId = null; t.mx = 0; t.mz = 0;
+      if (knob) knob.style.transform = 'translate(0px, 0px)';
+    };
+    stick.addEventListener('pointerup', endStick);
+    stick.addEventListener('pointercancel', endStick);
+    atk.addEventListener('pointerdown', (e) => { e.preventDefault(); this.audio.init(); t.atk = true; this.touchAtkEdge = true; });
+    const endAtk = () => { t.atk = false; };
+    atk.addEventListener('pointerup', endAtk); atk.addEventListener('pointercancel', endAtk); atk.addEventListener('pointerleave', endAtk);
+    dash.addEventListener('pointerdown', (e) => { e.preventDefault(); this.audio.init(); t.dash = true; this.touchDashEdge = true; });
+    const endDash = () => { t.dash = false; };
+    dash.addEventListener('pointerup', endDash); dash.addEventListener('pointercancel', endDash); dash.addEventListener('pointerleave', endDash);
+    if (pause) pause.addEventListener('pointerdown', (e) => { e.preventDefault(); this.togglePause(); });
   }
 
   pollGamepads() {
@@ -147,15 +194,28 @@ export class Game {
   }
 
   toggleQuality() {
-    this.quality = this.quality === 'alta' ? 'rendimiento' : 'alta';
+    // Cycle: automatic (measured) -> ULTRA -> ALTOS -> BALANCEADO -> RENDIMIENTO -> automatic
+    const order = ['auto', 'ultra', 'high', 'balanced', 'low'];
+    const i = order.indexOf(this.qualityMode);
+    this.qualityMode = order[(i + 1) % order.length];
     this.applyQuality();
+    if (this.state !== 'menu') this.ui.toast(`Gráficos: ${QUALITY_NAMES[this.tier] || this.tier}`, '');
   }
   applyQuality() {
-    const high = this.quality === 'alta';
-    this.renderer.setPixelRatio(high ? Math.min(window.devicePixelRatio || 1, 1.5) : 0.78);
-    this.bloom.strength = high ? 0.62 : 0.3;
+    if (this.setQualityMode) {
+      const res = this.setQualityMode(this.qualityMode);
+      this.qualityMode = res.mode; this.tier = res.tier;
+      this.ui.setQualityLabel(res.label);
+    }
     this.resize();
-    this.ui.setQualityLabel(high ? 'GRÁFICOS: ALTOS' : 'GRÁFICOS: RENDIMIENTO');
+  }
+  // Called by the adaptive governor when it changes tier in automatic mode.
+  onAutoTier(ev) {
+    this.tier = ev.to;
+    this.ui.setQualityLabel(qualityLabel('auto', ev.to));
+    if (ev.to !== ev.from && (this.state === 'playing' || this.state === 'clear')) {
+      this.ui.toast(`Gráficos ajustados: ${QUALITY_NAMES[ev.to] || ev.to}`, '');
+    }
   }
 
   // ================= MODES / RECORDS =================
@@ -192,6 +252,7 @@ export class Game {
     this.stats = emptyStats();
     const p1 = new Player(this, 0, HERO_MARA, 0xffc06a); p1.active = true; this.players.push(p1);
     if (this.playerCount === 2) { const p2 = new Player(this, 1, HERO_IKER, 0x53e0d6); p2.active = true; this.players.push(p2); }
+    if (this.applyObjectMaterials) for (const p of this.players) this.applyObjectMaterials(p.rig.root);
     this.godMode = false; this.damageV = 0;
     this.audio.setIntensity(1);
     this.startRound(0);
@@ -411,6 +472,7 @@ export class Game {
       x, z, yaw,
       hpMul: mods ? mods.hpMul : 1, dmgMul: mods ? mods.dmgMul : 1,
     });
+    if (this.applyObjectMaterials) this.applyObjectMaterials(e.rig.root);
     this.enemies.push(e);
     if (e.isBoss) {
       this.bossRef = e; this.bossGhost = 1;
@@ -514,11 +576,30 @@ export class Game {
     this.victoryV += ((this.state === 'victory' ? 1 : 0) - this.victoryV) * (1 - Math.exp(-2 * rawDt));
     this.grade.uniforms.uVictory.value = this.victoryV;
 
+    // Contact AO decals under living fighters (selective AO; the preset enables/disables it)
+    if (this.contactAo) {
+      if (this.debugView) {
+        if (!this._aoCleared) { this.contactAo.update([]); this._aoCleared = true; }
+      } else {
+        this._aoCleared = false;
+        const items = this.aoItems; items.length = 0;
+        for (const p of this.players) {
+          if (!p.dead && p.rig && p.rig.root.visible && items.length < 24) items.push({ x: p.x, z: p.z, r: p.radius * 1.75 });
+        }
+        for (const e of this.enemies) {
+          if (items.length >= 24) break;
+          if (!e.removed && e.state !== 'dead' && e.state !== 'spawn') items.push({ x: e.x, z: e.z, r: (e.radius || 0.45) * 1.95 });
+        }
+        this.contactAo.update(items);
+      }
+    }
+
     // UI
     this.ui.updateHud(rawDt);
     this.ui.updateDamage(rawDt, this.camera);
     if (this.debugView && this.debugView !== 'mapa') this.ui.updateLabels(this.camera);
     this.pressed.clear();
+    this.touchAtkEdge = false; this.touchDashEdge = false;
   }
 
   updatePlaying(dt, rawDt) {
@@ -587,6 +668,8 @@ export class Game {
           atk = this.pressed.has('KeyF') || this.padInput[0].atkEdge;
           dash = this.pressed.has('KeyG') || this.padInput[0].dashEdge;
           mx += this.padInput[0].mx; mz += this.padInput[0].mz;
+          mx += this.touch.mx; mz += this.touch.mz;
+          atk = atk || this.touchAtkEdge; dash = dash || this.touchDashEdge;
         } else {
           if (this.keys.has('ArrowRight')) mx += 1; if (this.keys.has('ArrowLeft')) mx -= 1;
           if (this.keys.has('ArrowDown')) mz += 1; if (this.keys.has('ArrowUp')) mz -= 1;
@@ -692,6 +775,7 @@ export class Game {
   // ================= DEBUG VIEWS (?vista=) =================
   setupDebugView(kind) {
     this.debugView = kind; this.state = 'menu'; this.debugT = 0;
+    if (this.contactAo) this.contactAo.update([]);
     const metas = {
       mapa: ['MAPA DE VADO NEGRO', 'Plaza amurallada · Iglesia de Los Que Entran Se Quedan · 1897'],
       personajes: ['HABITANTES DE VADO NEGRO', 'Mara · Iker · la turba de Vado Negro · Alcalde Bartolo'],

@@ -41,6 +41,7 @@ export function makeBannerMesh(w = 1.3, h = 3.2, tex, segX = 4, segY = 10) {
   mat.userData.baseEmissive = mat.emissive.getHex(); mat.userData.baseIntensity = mat.emissiveIntensity;
   const mesh = new THREE.Mesh(geo, mat);
   mesh.castShadow = true;
+  mesh.userData.dynamic = true; // vertices are animated every frame; keep out of static batching
   return {
     mesh, mat,
     update(t, wind = 1) {

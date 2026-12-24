@@ -189,6 +189,10 @@ export class Ui {
       if (t.t >= t.life) { t.el.remove(); this.toasts.splice(i, 1); }
     }
     if (!g.players || !g.players.length) return;
+    // Card/stat DOM writes are throttled to ~12.5 Hz; banner and toasts stay per-frame.
+    this._hudAcc = (this._hudAcc || 0) + dt;
+    if (this._hudAcc < 0.08) return;
+    dt = this._hudAcc; this._hudAcc = 0;
     for (let i = 0; i < 2; i++) {
       const c = this.cards[i], p = g.players[i];
       if (!p) { c.root.classList.add('hidden'); continue; }

@@ -10,6 +10,8 @@
     "preview": "vite preview --host 127.0.0.1 --port 4173",
     "verify": "node scripts/verify.mjs",
     "capture": "node scripts/capture.mjs",
+    "benchmark": "node scripts/benchmark.mjs",
+    "benchmark:mobile": "node scripts/benchmark.mjs --mobile",
     "deploy": "npm run build && gh-pages -d dist --dotfiles"
   },
   "keywords": [

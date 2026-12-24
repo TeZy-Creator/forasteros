@@ -14,6 +14,7 @@ function prng(seed) {
 export function buildWell(scene, k, x, z) {
   const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = 0.3; scene.add(g);
   const water = new THREE.MeshStandardMaterial({ color: 0x04151b, roughness: 0.06, metalness: 0.55, emissive: 0x0a3742, emissiveIntensity: 0.55 });
+  water.userData.reflective = true; water.userData.reflectBoost = 1.4;
   k.mesh(g, new THREE.CylinderGeometry(1.36, 1.48, 1.0, 18), k.stoneWarm, 0, 0.5, 0, 0, 0, 0, true, false);
   k.mesh(g, new THREE.CylinderGeometry(1.0, 1.0, 0.08, 18), water, 0, 0.98, 0, 0, 0, 0, false, false);
   k.mesh(g, new THREE.TorusGeometry(1.32, 0.17, 8, 22), k.stoneBase, 0, 1.04, 0, Math.PI / 2, 0, 0, false, false);
@@ -247,7 +248,7 @@ export function buildTorch(scene, k, x, z, scale = 1) {
   // flame shapes
   const flameMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.6, 1.35, 0.35), transparent: true, opacity: 0.92, toneMapped: false });
   const flameMat2 = new THREE.MeshBasicMaterial({ color: new THREE.Color(4.4, 2.6, 0.9), transparent: true, opacity: 0.95, toneMapped: false });
-  const flames = new THREE.Group(); flames.position.y = 4.35; g.add(flames);
+  const flames = new THREE.Group(); flames.position.y = 4.35; flames.userData.dynamic = true; g.add(flames);
   const f1 = new THREE.Mesh(new THREE.ConeGeometry(0.36, 1.1, 7), flameMat); f1.position.y = 0.45; flames.add(f1);
   const f2 = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.8, 6), flameMat); f2.position.set(0.2, 0.32, 0.08); f2.rotation.z = -0.25; flames.add(f2);
   const f3 = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.72, 6), flameMat); f3.position.set(-0.18, 0.3, -0.1); f3.rotation.z = 0.3; flames.add(f3);

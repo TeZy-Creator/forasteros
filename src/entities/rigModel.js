@@ -1,5 +1,92 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createWeapon } from './weapons.js';
+
+// Character material consolidation: instead of one MeshStandardMaterial per colour, each
+// rig uses a few per-rig category materials (cloth, leather, skin, hair, metal...) with
+// per-vertex colour. Rigid joint groups can then merge every part of a category into one
+// buffer, which cuts character draw calls substantially while keeping the same colours,
+// bump detail and joint animation.
+const RIG_CATEGORY_STYLE = {
+  cloth:   { roughness: 0.90, metalness: 0, bump: () => bumpWeave(),   bumpScale: 0.45 },
+  leather: { roughness: 0.72, metalness: 0, bump: () => bumpLeather(), bumpScale: 0.40 },
+  skin:    { roughness: 0.63, metalness: 0, bump: () => bumpSkin(),    bumpScale: 0.10 },
+  hair:    { roughness: 0.86, metalness: 0, bump: () => bumpHair(),    bumpScale: 0.35 },
+  straw:   { roughness: 0.95, metalness: 0, bump: () => bumpStraw(),   bumpScale: 0.55 },
+  matte:   { roughness: 0.90, metalness: 0, bump: null,                bumpScale: 0 },
+  gloss:   { roughness: 0.30, metalness: 0, bump: null,                bumpScale: 0 },
+  metal:   { roughness: 0.32, metalness: 0.82, bump: () => bumpMetal(), bumpScale: 0.12 },
+  mapped:  { roughness: 0.92, metalness: 0, bump: () => bumpWeave(),   bumpScale: 0.40 },
+};
+function rigCategoryBase(desc) {
+  if (desc.map) return 'mapped';
+  if ((desc.metalness || 0) >= 0.5) return 'metal';
+  const kind = desc.bumpMap && desc.bumpMap.userData ? desc.bumpMap.userData.kind : null;
+  if (kind === 'straw') return 'straw';
+  if (kind === 'leather') return 'leather';
+  if (kind === 'weave') return 'cloth';
+  if (kind === 'skin') return 'skin';
+  if (kind === 'hair') return 'hair';
+  if ((desc.roughness ?? 0.82) < 0.5) return 'gloss';
+  return 'matte';
+}
+function rigCategoryKey(desc) {
+  const base = rigCategoryBase(desc);
+  return base + '|' + (desc.side === THREE.DoubleSide ? '2s' : '1s') + '|' + (desc.map ? desc.map.uuid : '');
+}
+
+function mergeRigidChildren(group, getCatMat) {
+  const meshes = [];
+  for (const ch of group.children) {
+    if (ch.isMesh && !ch.isInstancedMesh && ch.children.length === 0 && ch.userData && ch.userData.desc) meshes.push(ch);
+  }
+  if (!meshes.length) return;
+  const buckets = new Map();
+  for (const ch of meshes) {
+    const desc = ch.userData.desc;
+    const geo = ch.geometry;
+    if (!geo || !geo.attributes || !geo.attributes.position) continue;
+    // Coloured copy keeps the shared GEO source buffers untouched.
+    const colored = geo.clone();
+    const count = colored.attributes.position.count;
+    const carr = new Float32Array(count * 3);
+    const cr = desc.color.r, cg = desc.color.g, cb = desc.color.b;
+    for (let i = 0; i < count; i++) { carr[i * 3] = cr; carr[i * 3 + 1] = cg; carr[i * 3 + 2] = cb; }
+    colored.setAttribute('color', new THREE.BufferAttribute(carr, 3));
+    const key = rigCategoryKey(desc) + '|' + (colored.index ? 1 : 0) + '|' + Object.keys(colored.attributes).sort().join(',');
+    let b = buckets.get(key);
+    if (!b) { b = { desc, cast: false, parts: [], nodes: [], matrices: [] }; buckets.set(key, b); }
+    b.cast = b.cast || ch.castShadow;
+    ch.updateMatrix();
+    b.parts.push(colored);
+    b.nodes.push(ch);
+    b.matrices.push(ch.matrix.clone());
+  }
+  for (const b of buckets.values()) {
+    const mat = getCatMat(b.desc);
+    if (b.parts.length === 1) {
+      const ch = b.nodes[0];
+      const g = b.parts[0];
+      g.computeBoundingSphere();
+      ch.geometry = g;
+      ch.material = mat;
+      ch.userData.ownsGeometry = true;
+      delete ch.userData.desc;
+      continue;
+    }
+    for (let i = 0; i < b.parts.length; i++) b.parts[i].applyMatrix4(b.matrices[i]);
+    const merged = mergeGeometries(b.parts, false);
+    for (const g of b.parts) g.dispose();
+    if (!merged) continue;
+    merged.computeBoundingSphere();
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.castShadow = b.cast;
+    mesh.receiveShadow = false;
+    mesh.userData.ownsGeometry = true;
+    for (const node of b.nodes) group.remove(node);
+    group.add(mesh);
+  }
+}
 
 // Shared geometry, denser than the first pass; every rig reuses these buffers.
 const GEO = {
@@ -42,6 +129,7 @@ function bumpTex(key, size, draw) {
   const x = c.getContext('2d');
   draw(x, size, seeded(key.length * 977 + size));
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.userData.kind = key.split(':')[0];
   TEX[key] = t; return t;
 }
 const bumpWeave = () => bumpTex('weave', 64, (x, s) => {
@@ -106,12 +194,13 @@ function ponchoTex(color, accent) {
   TEX[key] = t; return t;
 }
 
-function addMesh(parent, geo, mat, pos = [0, 0, 0], scale = [1, 1, 1], rot = [0, 0, 0], cast = true) {
-  const m = new THREE.Mesh(geo, mat);
+function addMesh(parent, geo, matDesc, pos = [0, 0, 0], scale = [1, 1, 1], rot = [0, 0, 0], cast = true) {
+  const m = new THREE.Mesh(geo, null);
   m.position.set(pos[0], pos[1], pos[2]);
   m.scale.set(scale[0], scale[1], scale[2]);
   m.rotation.set(rot[0], rot[1], rot[2]);
   m.castShadow = cast; m.receiveShadow = false;
+  m.userData.desc = matDesc; // resolved to a category material + vertex colours below
   parent.add(m);
   return m;
 }
@@ -127,10 +216,31 @@ export function createRig(preset = {}, weaponKind = 'fists') {
     feather: false, featherColor: '#c1272d', earrings: false, bandolier: false, ...preset,
   };
   const mats = [];
-  const M = (color, o = {}) => {
-    const mt = new THREE.MeshStandardMaterial({ color, roughness: 0.82, metalness: 0.0, ...o });
-    mt.userData.baseEmissive = mt.emissive.getHex(); mt.userData.baseIntensity = mt.emissiveIntensity;
-    mats.push(mt); return mt;
+  const M = (color, o = {}) => ({
+    color: color && color.isColor ? color.clone() : new THREE.Color(color),
+    roughness: o.roughness ?? 0.82,
+    metalness: o.metalness ?? 0.0,
+    bumpMap: o.bumpMap || null,
+    bumpScale: o.bumpScale ?? 1,
+    map: o.map || null,
+    side: o.side ?? THREE.FrontSide,
+  });
+  const catMats = new Map();
+  const getCatMat = (desc) => {
+    const key = rigCategoryKey(desc);
+    let mt = catMats.get(key);
+    if (mt) return mt;
+    const st = RIG_CATEGORY_STYLE[rigCategoryBase(desc)] || RIG_CATEGORY_STYLE.matte;
+    mt = new THREE.MeshStandardMaterial({
+      color: 0xffffff, vertexColors: true,
+      roughness: st.roughness, metalness: st.metalness,
+      bumpMap: st.bump ? st.bump() : null, bumpScale: st.bumpScale,
+      side: desc.side === THREE.DoubleSide ? THREE.DoubleSide : THREE.FrontSide,
+      map: desc.map || null,
+    });
+    mt.userData.baseEmissive = 0; mt.userData.baseIntensity = 0;
+    catMats.set(key, mt); mats.push(mt);
+    return mt;
   };
   const bk = p.bulk, fem = p.feminine ? 0.93 : 1;
   const tz = 0.166 * fem;
@@ -506,6 +616,12 @@ export function createRig(preset = {}, weaponKind = 'fists') {
   }
   const LL = makeLeg(1), RL = makeLeg(-1);
 
+  // Collapse every rigid group (joints, scarves, braids, accessory pouches) into
+  // per-category vertex-coloured batches. Joint animation is unchanged.
+  const grpList = [];
+  root.traverse(o => { if (o.isGroup) grpList.push(o); });
+  for (const grp of grpList) mergeRigidChildren(grp, getCatMat);
+
   const rig = {
     root, body, hips, torso, head, root_: root,
     armL: L.arm, armR: R.arm, elbowL: L.elbow, elbowR: R.elbow,
@@ -521,13 +637,20 @@ export function createRig(preset = {}, weaponKind = 'fists') {
       this.weaponKind = kind || 'fists';
       this.weapon = createWeapon(this.weaponKind);
       if (this.weapon) {
+        this.weapon.traverse(o => { if (o.isMesh) o.userData.ownsGeometry = true; });
         this.socket.add(this.weapon);
         const u = this.weapon.userData;
         this.weaponTipLocal.copy(u.tip); this.weaponBaseLocal.copy(u.base); this.weaponTrailColor = u.trail;
       }
     },
     dispose() {
-      this.root.traverse(o => { if (o.isMesh && o.material) { if (Array.isArray(o.material)) o.material.forEach(m => m.dispose()); } });
+      const seen = new Set();
+      this.root.traverse(o => {
+        if (!o.isMesh) return;
+        if (o.userData.ownsGeometry && o.geometry) o.geometry.dispose();
+        const ml = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+        for (const m of ml) { if (!seen.has(m)) { seen.add(m); m.dispose(); } }
+      });
       this.materials.forEach(m => m.dispose());
     },
   };

@@ -281,6 +281,30 @@ function glowSprite() {
   return t;
 }
 
+function grassBlades() {
+  const S = 128, r = rng(88);
+  const [c, x] = canvas(S);
+  x.clearRect(0, 0, S, S);
+  for (let i = 0; i < 26; i++) {
+    const bx = 12 + r() * (S - 24), h = 46 + r() * 74, w = 4 + r() * 5, lean = (r() - 0.5) * 34;
+    const g = 150 + r() * 80;
+    const grad = x.createLinearGradient(bx, S, bx + lean, S - h);
+    grad.addColorStop(0, `rgba(${g * 0.45 | 0},${g * 0.62 | 0},${g * 0.34 | 0},0.95)`);
+    grad.addColorStop(1, `rgba(${g * 0.86 | 0},${g * 0.92 | 0},${g * 0.62 | 0},1)`);
+    x.fillStyle = grad;
+    x.beginPath();
+    x.moveTo(bx - w / 2, S);
+    x.quadraticCurveTo(bx - w * 0.2 + lean * 0.4, S - h * 0.55, bx + lean, S - h);
+    x.quadraticCurveTo(bx + w * 0.3 + lean * 0.45, S - h * 0.5, bx + w / 2, S);
+    x.closePath(); x.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  t.anisotropy = 4;
+  return t;
+}
+
 function signTexture(text, opts = {}) {
   const W = opts.w || 512, H = opts.h || 160;
   const [c, x] = canvas(1);
@@ -318,6 +342,7 @@ export function createTextures() {
     dot: softDot(),
     smoke: smokeBlob(),
     glow: glowSprite(),
+    grassBlades: grassBlades(),
   };
 }
 
