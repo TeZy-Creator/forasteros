@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { cloneTex } from '../core/textures.js';
+import { surfaceMaps, loadHeightField } from '../core/pbr.js';
 import { createKit, rng } from './kit.js';
 import { mergeStaticMeshes } from '../core/batch.js';
 import { buildHouses } from './houses.js';
@@ -26,35 +27,77 @@ export function buildVillage(scene, tex, vfx, signTexture) {
   const smokeEmitters = [];
   const group = new THREE.Group(); scene.add(group);
 
-  // ================= GROUND =================
-  const grassMat = new THREE.MeshStandardMaterial({ map: cloneTex(tex.grass, 34, 34), color: 0x8f9a8a, roughness: 1 });
+  // ================= GROUND (mapas PBR de Blender; empedrado con relieve real) =================
+  const S3 = ['map', 'normalMap', 'roughnessMap'];
+  const S4 = ['map', 'normalMap', 'roughnessMap', 'aoMap'];
+  const grassMat = new THREE.MeshStandardMaterial({
+    ...surfaceMaps('grass', { repeat: 34, maps: S3 }), color: 0x84907f, roughness: 1,
+  });
   const grass = new THREE.Mesh(new THREE.PlaneGeometry(340, 340), grassMat);
   grass.rotation.x = -Math.PI / 2; grass.position.y = -0.03; grass.receiveShadow = true; scene.add(grass);
 
-  const dirtMat = new THREE.MeshStandardMaterial({ map: cloneTex(tex.dirt, 9, 9), color: 0x9a8a78, roughness: 1 });
+  const dirtMat = new THREE.MeshStandardMaterial({
+    ...surfaceMaps('dirt', { repeat: 9, maps: S4 }), color: 0x857a6b, roughness: 1, aoMapIntensity: 0.8,
+  });
   const dirtRing = new THREE.Mesh(new THREE.RingGeometry(34.2, 46.8, 96, 2), dirtMat);
   dirtRing.rotation.x = -Math.PI / 2; dirtRing.position.y = -0.012; dirtRing.receiveShadow = true; scene.add(dirtRing);
 
+  const COBBLE_R = 34.55, COBBLE_TILES = 9.6, COBBLE_AMP = 0.085;
   const cobbleMat = new THREE.MeshStandardMaterial({
-    map: cloneTex(tex.cobbleMap, 9.6, 9.6), bumpMap: cloneTex(tex.cobbleBump, 9.6, 9.6), bumpScale: 0.085,
-    color: 0xb8b0a6, roughness: 0.72, metalness: 0.06,
+    ...surfaceMaps('cobble', { repeat: COBBLE_TILES, maps: S4 }),
+    color: 0xc6c0b6, roughness: 1, metalness: 0.02,
+    normalScale: new THREE.Vector2(1.15, 1.15), aoMapIntensity: 0.85,
   });
-  const cobble = new THREE.Mesh(new THREE.CircleGeometry(34.55, 96), cobbleMat);
-  cobble.rotation.x = -Math.PI / 2; cobble.position.y = 0.0; cobble.receiveShadow = true; scene.add(cobble);
+  // RingGeometry subdividido: la altura del mapa de Blender se aplica a los vértices
+  // para que las piedras tengan volumen real (silueta, sombras y normales propias).
+  const cobbleGeo = new THREE.RingGeometry(0.015, COBBLE_R, 220, 84);
+  cobbleGeo.rotateX(-Math.PI / 2);
+  const cobble = new THREE.Mesh(cobbleGeo, cobbleMat);
+  cobble.position.y = 0.0; cobble.receiveShadow = true; scene.add(cobble);
+  loadHeightField('cobble').then((hf) => {
+    if (!hf) return;
+    const { size, field } = hf;
+    const pos = cobbleGeo.attributes.position, uv = cobbleGeo.attributes.uv;
+    for (let i = 0; i < pos.count; i++) {
+      const u = ((uv.getX(i) * COBBLE_TILES) % 1 + 1) % 1;
+      const v = ((uv.getY(i) * COBBLE_TILES) % 1 + 1) % 1;
+      const fx = u * size - 0.5, fy = (1 - v) * size - 0.5;
+      const x0 = Math.floor(fx), y0 = Math.floor(fy);
+      const tx = fx - x0, ty = fy - y0;
+      const xa = ((x0 % size) + size) % size, xb = (xa + 1) % size;
+      const ya = ((y0 % size) + size) % size, yb = (ya + 1) % size;
+      const h00 = field[ya * size + xa], h10 = field[ya * size + xb];
+      const h01 = field[yb * size + xa], h11 = field[yb * size + xb];
+      const top = h00 + (h10 - h00) * tx, bot = h01 + (h11 - h01) * tx;
+      pos.setY(i, (top + (bot - top) * ty - 0.5) * COBBLE_AMP);
+    }
+    pos.needsUpdate = true;
+    cobbleGeo.computeVertexNormals();
+    cobbleGeo.computeBoundingSphere();
+  });
 
-  const rimMat = new THREE.MeshStandardMaterial({ map: cloneTex(tex.stoneDark.map, 22, 1), color: 0x9a948c, roughness: 0.9 });
+  const rimMat = new THREE.MeshStandardMaterial({
+    ...surfaceMaps('stone', { repeat: 22, repeatY: 1, maps: S3 }), color: 0x857d74, roughness: 1,
+  });
   const rim = new THREE.Mesh(new THREE.RingGeometry(34.45, 35.15, 110), rimMat);
   rim.rotation.x = -Math.PI / 2; rim.position.y = 0.025; rim.receiveShadow = true; scene.add(rim);
 
   // plaza inlay rings (compass-like paving bands)
-  const inlayMat = new THREE.MeshStandardMaterial({ map: cloneTex(tex.cobbleMap, 2.6, 2.6, true), bumpMap: cloneTex(tex.cobbleBump, 2.6, 2.6), bumpScale: 0.09, color: 0x8c8478, roughness: 0.68, metalness: 0.08 });
+  const inlayMat = new THREE.MeshStandardMaterial({
+    ...surfaceMaps('cobble', { repeat: 2.6, repeatY: 2.6, offset: [0.13, 0.31], maps: S4 }),
+    color: 0x969089, roughness: 1, metalness: 0.04, aoMapIntensity: 0.85, normalScale: new THREE.Vector2(1.0, 1.0),
+  });
   for (const [r0, r1] of [[8.4, 8.95], [17.6, 18.05], [26.3, 26.62]]) {
     const ring = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 96), inlayMat);
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.02; ring.receiveShadow = true; scene.add(ring);
   }
 
   // puddles
-  const puddleMat = new THREE.MeshStandardMaterial({ color: 0x0c1a22, roughness: 0.04, metalness: 0.85, transparent: true, opacity: 0.62, depthWrite: false });
+  const puddleMat = new THREE.MeshStandardMaterial({
+    ...surfaceMaps('water', { repeat: 1.5, maps: ['normalMap'] }),
+    color: 0x0c1a22, roughness: 0.04, metalness: 0.85, transparent: true, opacity: 0.62, depthWrite: false,
+    normalScale: new THREE.Vector2(0.35, 0.35),
+  });
   puddleMat.userData.reflective = true; puddleMat.userData.reflectBoost = 1.6;
   const puddleDefs = [
     [-5.2, 11.4, 2.2, 1.2, 0.4], [9.0, 14.2, 1.8, 1.0, 1.3], [-21.2, -2.8, 2.6, 1.1, 0.7], [21.8, 2.4, 2.3, 1.05, 2.0],
@@ -68,7 +111,7 @@ export function buildVillage(scene, tex, vfx, signTexture) {
   }
 
   // curb blocks around the plaza edge
-  const curbMat = new THREE.MeshStandardMaterial({ color: 0x4b4741, roughness: 0.92 });
+  const curbMat = new THREE.MeshStandardMaterial({ ...surfaceMaps('stone', { repeat: 1, maps: S3 }), color: 0x6e6962, roughness: 1 });
   for (let i = 0; i < 46; i++) {
     const a = (i / 46) * Math.PI * 2 + 0.07;
     const c = k.box(group, curbMat, 0.95, 0.16, 0.6, Math.sin(a) * 34.85, 0.07, Math.cos(a) * 34.85, 0, a, 0, false);
@@ -81,8 +124,8 @@ export function buildVillage(scene, tex, vfx, signTexture) {
     const R = PALISADE_R, gap = GATE_GAP, count = 408;
     const logGeo = new THREE.CylinderGeometry(0.3, 0.35, 4.7, 7, 1);
     const tipGeo = new THREE.ConeGeometry(0.33, 0.82, 7);
-    const logMat = new THREE.MeshStandardMaterial({ map: cloneTex(tex.woodDark, 1, 3), color: 0x7a675a, roughness: 0.92 });
-    const tipMat = new THREE.MeshStandardMaterial({ map: cloneTex(tex.woodDark, 0.5, 1), color: 0x8a776a, roughness: 0.9 });
+    const logMat = new THREE.MeshStandardMaterial({ ...surfaceMaps('wood', { repeat: 1, repeatY: 3, maps: S3 }), color: 0x7d6a5c, roughness: 1 });
+    const tipMat = new THREE.MeshStandardMaterial({ ...surfaceMaps('wood', { repeat: 0.5, repeatY: 1, maps: S3 }), color: 0x8d7a6c, roughness: 1 });
     const logs = new THREE.InstancedMesh(logGeo, logMat, count);
     const tips = new THREE.InstancedMesh(tipGeo, tipMat, count);
     logs.castShadow = true; logs.receiveShadow = true; tips.castShadow = true;
@@ -103,7 +146,7 @@ export function buildVillage(scene, tex, vfx, signTexture) {
     logs.count = n; tips.count = n;
     scene.add(logs); scene.add(tips);
     // rails
-    const railMat = new THREE.MeshStandardMaterial({ color: 0x3c2f26, roughness: 0.9 });
+    const railMat = new THREE.MeshStandardMaterial({ ...surfaceMaps('wood', { repeat: 1, repeatY: 2, maps: ['normalMap', 'roughnessMap'] }), color: 0x3c2f26, roughness: 1 });
     for (const y of [1.45, 3.3]) {
       const tor = new THREE.Mesh(new THREE.TorusGeometry(R - 0.37, 0.11, 6, 192), railMat);
       tor.rotation.x = Math.PI / 2; tor.position.y = y; tor.castShadow = true; scene.add(tor);
@@ -373,6 +416,8 @@ export function buildVillage(scene, tex, vfx, signTexture) {
   // ================= UPDATE =================
   let smokeAcc = 0, emberAcc = 0;
   function update(dt, t) {
+    // ondas suaves en los charcos
+    if (puddleMat.normalMap) puddleMat.normalMap.offset.set(t * 0.012, t * 0.008);
     // light flicker
     for (const f of flickers) {
       const n = Math.sin(t * f.speed * 7.3 + f.phase) * 0.5 + Math.sin(t * f.speed * 13.7 + f.phase * 2.1) * 0.3 + Math.sin(t * f.speed * 3.1 + f.phase * 0.4) * 0.2;

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { cloneTex } from '../core/textures.js';
+import { surfaceMaps } from '../core/pbr.js';
 
 export function rng(seed) {
   let a = seed | 0;
@@ -83,35 +83,41 @@ export function createKit(tex) {
   k.cyl = (parent, m, rt, rb, h, seg, x, y, z, rx = 0, ry = 0, rz = 0, cast = true) =>
     k.mesh(parent, new THREE.CylinderGeometry(rt, rb, h, seg), m, x, y, z, rx, ry, rz, cast, false);
 
-  k.wood = mat('wood', { map: cloneTex(tex.wood, 1, 1), color: 0xc4a988, roughness: 0.82 });
-  k.woodLight = mat('woodLight', { map: cloneTex(tex.wood, 1, 1), color: 0xe0c8a4, roughness: 0.84 });
-  k.woodDark = mat('woodDark', { map: cloneTex(tex.woodDark, 1, 1), color: 0x8d7864, roughness: 0.84 });
-  k.woodDoor = mat('woodDoor', { map: cloneTex(tex.woodDark, 1, 2), color: 0x80706a, roughness: 0.78 });
-  k.woodBoat = mat('woodBoat', { map: cloneTex(tex.woodDark, 1.5, 1), color: 0x9a8270, roughness: 0.8 });
-  k.bark = mat('bark', { map: cloneTex(tex.woodDark, 1, 2), color: 0x4c3d38, roughness: 0.95 });
-  k.iron = mat('iron', { color: 0x2d3238, roughness: 0.42, metalness: 0.78 });
-  k.ironDark = mat('ironDark', { color: 0x171a1e, roughness: 0.5, metalness: 0.65 });
-  k.gold = mat('gold', { color: 0xc9973f, roughness: 0.32, metalness: 0.88 });
-  k.stoneBase = mat('stoneBase', { map: cloneTex(tex.stoneWarm.map, 2.2, 1), bumpMap: cloneTex(tex.stoneWarm.bump, 2.2, 1), bumpScale: 0.05, color: 0x9a9690, roughness: 0.92 });
-  k.stoneWarm = mat('stoneWarm', { map: cloneTex(tex.stoneWarm.map, 2, 2), color: 0xcfc6b6, roughness: 0.92 });
-  k.stoneChurch = mat('stoneChurch', { map: cloneTex(tex.stoneChurch.map, 2.4, 2.6), bumpMap: cloneTex(tex.stoneChurch.bump, 2.4, 2.6), bumpScale: 0.06, color: 0xbdb9b0, roughness: 0.92 });
-  k.stoneChurchSide = mat('stoneChurchSide', { map: cloneTex(tex.stoneChurch.map, 1.3, 3.2), bumpMap: cloneTex(tex.stoneChurch.bump, 1.3, 3.2), bumpScale: 0.06, color: 0xb3aea5, roughness: 0.92 });
-  k.stoneDark = mat('stoneDark', { map: cloneTex(tex.stoneDark.map, 2, 1), color: 0xa8a8a8, roughness: 0.94 });
-  k.straw = mat('straw', { map: cloneTex(tex.straw, 2, 1.5), color: 0xd8be82, roughness: 0.95 });
-  k.sack = mat('sack', { map: cloneTex(tex.clothBump, 2, 2), color: 0xa48f66, roughness: 0.96 });
-  k.clothRed = mat('clothRed', { map: cloneTex(tex.clothBump, 1, 2), color: 0x9e2620, roughness: 0.92, side: THREE.DoubleSide });
-  k.clothBlue = mat('clothBlue', { map: cloneTex(tex.clothBump, 1, 1), color: 0x3d5d74, roughness: 0.92 });
+  // Mapas PBR generados con Blender (color + normal + rugosidad + oclusión)
+  const S3 = ['map', 'normalMap', 'roughnessMap'];
+  const S4 = ['map', 'normalMap', 'roughnessMap', 'aoMap'];
+  const MS = ['normalMap', 'roughnessMap'];
+  const surf = (kind, rx, ry, maps, offset) => surfaceMaps(kind, { repeat: rx, repeatY: ry, maps, offset });
+  const metalSurf = surf('metal', 2, 2, MS);
+  k.wood = mat('wood', { ...surf('wood', 1, 1, S3), color: 0xb89a76, roughness: 1 });
+  k.woodLight = mat('woodLight', { ...surf('wood', 1, 1, S3), color: 0xcdb692, roughness: 1 });
+  k.woodDark = mat('woodDark', { ...surf('wood', 1, 1, S3), color: 0x8f7a66, roughness: 1 });
+  k.woodDoor = mat('woodDoor', { ...surf('wood', 1, 2, S3), color: 0x9a8478, roughness: 1 });
+  k.woodBoat = mat('woodBoat', { ...surf('wood', 1.5, 1, S3), color: 0xa89482, roughness: 1 });
+  k.bark = mat('bark', { ...surf('wood', 1, 2, S3), color: 0x6e5c52, roughness: 1 });
+  k.iron = mat('iron', { ...metalSurf, color: 0x2d3238, roughness: 1, metalness: 0.78 });
+  k.ironDark = mat('ironDark', { ...metalSurf, color: 0x171a1e, roughness: 1, metalness: 0.65 });
+  k.gold = mat('gold', { ...metalSurf, color: 0xc9973f, roughness: 1, metalness: 0.88 });
+  k.stoneBase = mat('stoneBase', { ...surf('stone', 2.2, 1, S3), color: 0x8f7f6c, roughness: 1 });
+  k.stoneWarm = mat('stoneWarm', { ...surf('stone', 2, 2, S3), color: 0xa88f70, roughness: 1 });
+  k.stoneChurch = mat('stoneChurch', { ...surf('stone', 2.4, 2.6, S3), color: 0x8a827d, roughness: 1 });
+  k.stoneChurchSide = mat('stoneChurchSide', { ...surf('stone', 1.3, 3.2, S3), color: 0x837b76, roughness: 1 });
+  k.stoneDark = mat('stoneDark', { ...surf('stone', 2, 1, S3), color: 0x5c5f61, roughness: 1 });
+  k.straw = mat('straw', { ...surf('straw', 2, 1.5, S4), color: 0xb49c6e, roughness: 1 });
+  k.sack = mat('sack', { ...surf('cloth', 2, 2, S3), color: 0xb8a274, roughness: 1 });
+  k.clothRed = mat('clothRed', { ...surf('cloth', 1, 2, S4), color: 0xb32c25, roughness: 1, side: THREE.DoubleSide });
+  k.clothBlue = mat('clothBlue', { ...surf('cloth', 1, 1, S4), color: 0x486c86, roughness: 1 });
   k.soil = mat('soil', { color: 0x2f2318, roughness: 1 });
   k.rope = mat('rope', { color: 0x8f7a56, roughness: 0.95 });
   k.dark = mat('dark', { color: 0x0a0b0f, roughness: 0.6 });
   k.woodBeam = (color) => {
     const key = 'beam_' + color;
-    if (!cache[key]) cache[key] = new THREE.MeshStandardMaterial({ map: cloneTex(tex.woodDark, 0.8, 0.8), color, roughness: 0.84 });
+    if (!cache[key]) cache[key] = new THREE.MeshStandardMaterial({ ...surf('wood', 0.8, 0.8, S3), color, roughness: 1 });
     return cache[key];
   };
   k.shutter = (color) => {
     const key = 'shutter_' + color;
-    if (!cache[key]) cache[key] = new THREE.MeshStandardMaterial({ map: cloneTex(tex.clothBump, 1, 1), color, roughness: 0.86 });
+    if (!cache[key]) cache[key] = new THREE.MeshStandardMaterial({ ...surf('cloth', 1, 1, S3), color, roughness: 1 });
     return cache[key];
   };
   k.fruit = (color) => {
@@ -123,12 +129,12 @@ export function createKit(tex) {
 
   k.plaster = (color) => {
     const key = 'plaster_' + color;
-    if (!cache[key]) cache[key] = new THREE.MeshStandardMaterial({ color, roughness: 0.93, bumpMap: cloneTex(tex.clothBump, 2.5, 2.5), bumpScale: 0.12 });
+    if (!cache[key]) cache[key] = new THREE.MeshStandardMaterial({ ...surf('plaster', 2, 2, S3), color, roughness: 1 });
     return cache[key];
   };
   k.roof = (rx = 2, ry = 3, color = 0xd6b8a8) => {
     const key = `roof_${rx}_${ry}_${color}`;
-    if (!cache[key]) cache[key] = new THREE.MeshStandardMaterial({ map: cloneTex(tex.roof, rx, ry), color, roughness: 0.86 });
+    if (!cache[key]) cache[key] = new THREE.MeshStandardMaterial({ ...surf('roof', rx, ry, S3), color, roughness: 1 });
     return cache[key];
   };
   k.glass = (intensity = 2.1, color = 0xffb252) => {

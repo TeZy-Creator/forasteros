@@ -60,7 +60,7 @@ npm run preview    # sirve dist/ en http://127.0.0.1:4173
 
 ## 📊 Gráficos y rendimiento
 
-Un solo render Three.js (WebGL 2, PBR con `MeshStandardMaterial`, entorno HDR/IBL procedural, ACES, sombras, AO selectivo y postprocesado) con cuatro niveles de calidad y un modo automático.
+Un solo render Three.js (WebGL 2, PBR con `MeshStandardMaterial`, entorno HDR/IBL procedural, ACES, sombras, AO selectivo y postprocesado) con cuatro niveles de calidad y un modo automático. Las texturas PBR (color, normal, rugosidad y oclusión) se generan con **Blender** y el empedrado de la plaza usa relieve real en la geometría.
 
 | Nivel | Resolución de render | Sombras | AO / reflejos | Postprocesado | Partículas / vegetación / niebla / antorchas |
 | --- | --- | --- | --- | --- | --- |
@@ -74,33 +74,48 @@ Un solo render Three.js (WebGL 2, PBR con `MeshStandardMaterial`, entorno HDR/IB
 - **URL:** `?calidad=ultra|alto|balanceado|rendimiento|auto` fija el nivel (también acepta `high`, `balanced`, `low`, `bajo`, `medio`…). `?fps=1` muestra un contador de FPS y milisegundos.
 - **Vistas de depuración:** `?vista=mapa`, `?vista=personajes` y `?vista=armas`.
 - **Texto y efectos:** HDR con bloom, gradación teal/carmesí, viñeta y borde rojo al recibir daño; sombras dinámicas, niebla por color, cielo procedural con luna de sangre, estrellas y nubes, y plaza amurallada completa.
-- **Qué cambia cada nivel:** resolución de render, DPR, tipo y resolución de sombra, oclusión ambiental de contacto, reflejos (mapa de entorno y agua/charco), postprocesado, densidad de partículas, vegetación, niebla, luces de antorcha, capa lejana (LOD), complejidad del shader de cielo, anisotropía de texturas y mapas de relieve.
+- **Qué cambia cada nivel:** resolución de render, DPR, tipo y resolución de sombra, oclusión ambiental de contacto, reflejos (mapa de entorno y agua/charco), postprocesado, densidad de partículas, vegetación, niebla, luces de antorcha, capa lejana (LOD), complejidad del shader de cielo, anisotropía de texturas y mapas de detalle de superficie (bump/normal y rugosidad; en RENDIMIENTO se desactivan).
+
+### Hecho con Blender
+
+Los mapas de superficie se generan con **Blender 5.4 en modo sin interfaz** (`scripts/blender/generate_pbr.py`, Python + numpy dentro de Blender). El script construye campos de altura procedurales y tileables (adoquines, tierra, hierba, sillería, tablones, teja curva, lino, revoco, paja, cuero, piel, pelo, metal y agua) y de ellos deriva color base, mapa normal en espacio tangente, rugosidad, oclusión ambiental y altura de desplazamiento. Los 45 archivos (~7,3 MB) se guardan en `public/textures/` y los carga `src/core/pbr.js`.
+
+```bash
+blender --background --python scripts/blender/generate_pbr.py
+```
+
+- **Suelo con profundidad real:** el empedrado es una malla de 220×84 segmentos desplazada con el mapa de altura de Blender, así que las piedras tienen volumen, sombras y normales propias; encima lleva color, normal, rugosidad y oclusión a 1024/512 px. La tierra y la hierba usan sus propios mapas normales y de rugosidad, y los charcos reflejan con un mapa normal de ondas en movimiento.
+- **Mundo:** piedra, madera, teja, revoco, lino, paja y metal usan sus mapas PBR con color, normal, rugosidad y oclusión en lugar de los antiguos mapas de canvas.
+- **Personajes y enemigos:** cada categoría de material (tela, cuero, piel, pelo, paja, metal) usa mapas normales y de rugosidad de Blender; además se añadieron rasgos modelados (mandíbula, pómulos, cuencas, párpados, fosas nasales, labios, orejas con hélice, mechones de pelo y barba, dedos en dos falanges con nudillos y uñas, pliegues de ropa, cordones y suela de las botas, remaches del cinturón) y un sombreado suave por vértice que oscurece las zonas bajas de cada pieza. Las armas también usan mapas normales y de rugosidad.
+- No hay modelos externos: todo el arte sigue siendo procedural y el rig/animation de Three.js no cambió.
 
 ### Optimizaciones aplicadas
 
 - Mundo estático fusionado por material: la aldea pasa de 2806 a ~258 mallas (137 lotes) y la capa lejana de 110 a 5.
 - Brillos decorativos (ventanas, faroles, braseros): 143 sprites → un solo `Points` aditivo.
-- Personajes: los materiales por color se consolidan en ~7 materiales por categoría con color por vértice, y cada articulación rígida se fusiona; una malla de personaje pasa de 82 a 33 mallas sin perder colores ni animación.
+- Personajes: los materiales por color se consolidan en ~7 materiales por categoría con color por vértice, y cada articulación rígida se fusiona en una sola malla por categoría; el mayor detalle geométrico y los mapas normales no añaden llamadas de dibujo.
 - Vegetación con `InstancedMesh` y LOD, shader de cielo con complejidad variable, entorno HDR generado con PMREM, partículas con tope de tamaño y densidad escalable, HUD limitado a ~12,5 Hz.
 - Recursos con liberación explícita (geometrías fusionadas, materiales y armas al destruir enemigos).
 
 ### Rendimiento medido
 
-Escritorio real: **AMD Radeon RX 550 4 GB**, Chrome headless 1600×900, DPR 1, vía `npm run benchmark` (ventanas de 5 s en menú y 8 s en partida):
+Escritorio real: **AMD Radeon RX 550 4 GB**, Chrome headless 1600×900, DPR 1, vía `npm run benchmark` (ventanas de 5 s en menú y 8 s en partida). Medida tras añadir los mapas PBR de Blender y la nueva geometría:
 
-| Nivel | Menú FPS | Partida FPS | 1 % low partida | p95 partida | CPU JS/frame | Draw calls |
-| --- | --- | --- | --- | --- | --- | --- |
-| ULTRA | 50.7 | 47.6 | 20.2 | 34.2 ms | 2.6 ms | 592 |
-| ALTO | 55.5 | 50.2 | 20 | 33.6 ms | 2.4 ms | 541 |
-| BALANCEADO | 60.2 | 59.0 | 30 (un pico aislado) | 17.5 ms | 2.0 ms | 573 |
-| RENDIMIENTO | 60.1 | 59.0 | 30.1 (un pico aislado) | 17.0 ms | 1.8 ms | 547 |
-| AUTOMÁTICO | — | 59.2 | — | — | — | Terminó en RENDIMIENTO |
+| Nivel | Menú FPS | Partida FPS | 1 % low partida | p95 partida | CPU JS/frame | Draw calls | Triángulos |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| ULTRA | 46.0 | 38.6 | 20 | 49.9 ms | 2.4 ms | 588 | 1,26 M |
+| ALTO | 50.2 | 41.1 | 20 | 35.8 ms | 2.8 ms | 579 | 1,27 M |
+| BALANCEADO | 60.1 | 56.0 | 29.2 | 32.7 ms | 2.1 ms | 572 | 1,25 M |
+| RENDIMIENTO | 60.2 | 54.1 | 29.2 | 17.7 ms | 1.9 ms | 565 | 1,24 M |
+| AUTOMÁTICO | — | 60 | — | — | — | — | Terminó en RENDIMIENTO |
+| AUTOMÁTICO | — | 60 | — | — | — | — | Terminó en RENDIMIENTO |
 
-- Memoria JS: 47–67 MB. Arranque: ~2,8 s (la primera vez ~10 s por caché de shaders).
-- Repetida la medida con el equipo en uso (otras ventanas de Chrome abiertas en el mismo escritorio), la partida dio 42–56 fps por nivel y 3,3–3,7 ms de CPU; el modo automático terminó igual en RENDIMIENTO (53–60 fps). Los valores dependen de la carga del equipo.
+- Memoria JS: 70–83 MB (antes 47–67 MB; los mapas PBR añaden ~10–15 MB de texturas en GPU/CPU). Arranque: 3,1–6,9 s; 9,7 s la primera vez (carga de los 45 archivos de `public/textures/` y caché de shaders vacía).
+- La medida se hizo con el equipo en uso (otras ventanas de Chrome abiertas en el mismo escritorio), igual que la ronda anterior con carga; por eso ULTRA/ALTO dan 38,6–41,1 fps y BALANCEADO/RENDIMIENTO 54–56 fps. El modo automático bajó de BALANCEADO a RENDIMIENTO a los 3,5 s y se quedó en 60 fps. Los valores dependen de la carga del equipo; en una medición previa con el equipo más libre, BALANCEADO y RENDIMIENTO daban ~59 fps.
+- Los triángulos en partida suben a ~1,25 M por la geometría extra de personajes (antes no se medía este dato en la tabla); el coste de CPU JS por frame sigue en 2–3 ms.
 - El tiempo de GPU no se reporta porque el navegador no lo expone de forma fiable; la columna de CPU es el tiempo JS del frame.
-- **Móvil:** solo hay emulación (misma máquina, Chrome con CPU ralentizada ×4 y ventana 844×390 a DPR 2,5 vía `npm run benchmark:mobile`). Dio 28–40 fps de media en partida con p95 de 50–83 ms y el modo automático se quedó en RENDIMIENTO (44 fps). **No se probó en ningún Android físico**, así que estos datos no sustituyen una medida real; tampoco hay medida en portátil con GPU integrada.
-- No hay assets de Blender en el proyecto: todo el arte es procedural, así que no se aplicó el flujo de bake/LOD de Blender.
+- **Móvil:** solo hay emulación (misma máquina, Chrome con CPU ralentizada ×4 y ventana 844×390 a DPR 2,5 vía `npm run benchmark:mobile`). Tras los mapas PBR dio 27–30 fps de media en partida (p95 de 67–83 ms, CPU JS 8,7–9,7 ms) en los niveles fijos; el modo automático terminó en BALANCEADO (54 fps en su ventana de medida). La emulación frena la CPU pero no la GPU, así que no predice el rendimiento de un teléfono real. **No se probó en ningún Android físico**; tampoco hay medida en portátil con GPU integrada.
+- **Texturas Blender:** los mapas PBR (45 archivos, ~7,3 MB) se cargan una vez al arrancar; el empedrado suma ~18,5 k vértices con relieve real. Los mapas normales se desactivan en RENDIMIENTO y los tiempos de carga/GPU varían según el equipo.
 
 ## 🏗️ Estructura del proyecto
 
@@ -110,10 +125,12 @@ src/main.js           Arranque, bucle de render, carga de fuentes, parámetros d
 src/game.js           Flujo de partida, rondas, entrada, cámara, IA de spawn y API de depuración
 src/ui.js             HUD, barras, cartel de ronda, avisos, números de daño y etiquetas
 src/styles.css        Interfaz (western folclórico maldito)
-src/core/             Render y cielo, texturas procedurales, VFX y audio sintetizado
+src/core/             Render y cielo, texturas de efecto, carga PBR, VFX y audio sintetizado
 src/entities/         Armas, rigs y animaciones, arquetipos y lógica de jugadores/enemigos
 src/world/            Kit de construcción, iglesia, casas, atrezo y ensamblaje del pueblo
-scripts/              Automatización con Playwright (verificación y capturas)
+public/textures/      Mapas PBR generados con Blender (color, normal, rugosidad, oclusión, altura)
+scripts/blender/      Generador de texturas PBR ejecutado con Blender sin interfaz
+scripts/              Automatización con Playwright (verificación, capturas y benchmark)
 progreso/             Capturas reales del juego
 dist/                 Build de producción (npm run build)
 ```
@@ -127,12 +144,14 @@ npm run dev
 npm run verify     # 85 comprobaciones funcionales (combate, rondas, jefe, coop, pausa, infinito, audio, UI)
 npm run capture    # regenera las imágenes de progreso/
 npm run benchmark        # FPS por nivel en escritorio (Chrome headless 1600×900)
-npm run benchmark:mobile # emulación móvil (CPU ×4, DPR 2,625)
+npm run benchmark:mobile # emulación móvil (CPU ×4, DPR 2,5)
 ```
 
 Los benchmarks guardan capturas equivalentes por nivel, `results.json` y el resultado del modo automático en `%TEMP%/forasteros-bench/desktop` y `%TEMP%/forasteros-bench/mobile-emulated`.
 
 `scripts/verify.mjs` cubre: carga del menú, inicio en coop y en solitario, movimiento y ataque con teclado real, combinación de rondas y armas, invocaciones y muerte del jefe, victoria, derrota y reintento, reanimación cooperativa, frascos, pausa, botones de calidad y sonido, vistas de depuración, modo infinito (2P y 1P), progresión de rondas generadas, jefe cíclico, record persistence, y mucho más.
+
+Las texturas PBR ya están incluidas en `public/textures/`; para regenerarlas hace falta Blender instalado y ejecutar el comando de la sección «Hecho con Blender».
 
 `scripts/capture.mjs` admite `ONLY=X` (o varios dígitos, p. ej. `ONLY=46`) para regenerar solo algunas capturas.
 

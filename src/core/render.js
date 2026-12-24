@@ -400,9 +400,10 @@ export function createRenderer(canvas, options = {}) {
         material.needsUpdate = true;
       }
     }
-    for (const tex of [material.map, material.bumpMap, material.roughnessMap, material.emissiveMap]) {
-      if (tex && tex.isTexture && tex.anisotropy !== aniso) { tex.anisotropy = aniso; tex.needsUpdate = true; }
+    for (const tex of [material.map, material.bumpMap, material.normalMap, material.roughnessMap, material.aoMap, material.emissiveMap]) { // surface maps
+      if (tex && tex.isTexture && tex.image && tex.anisotropy !== aniso) { tex.anisotropy = aniso; tex.needsUpdate = true; }
     }
+    // `preset.bump` controls all surface-detail maps (bump and normal maps).
     if (material.bumpMap || material.userData._baseBump) {
       if (material.userData._baseBump === undefined) {
         material.userData._baseBump = material.bumpMap;
@@ -417,6 +418,22 @@ export function createRenderer(canvas, options = {}) {
       } else if (material.bumpMap) {
         material.bumpMap = null;
         material.bumpScale = 0;
+        material.needsUpdate = true;
+      }
+    }
+    if (material.normalMap || material.userData._baseNormal) {
+      if (material.userData._baseNormal === undefined) {
+        material.userData._baseNormal = material.normalMap;
+        material.userData._baseNormalScale = material.normalScale ? material.normalScale.clone() : new THREE.Vector2(1, 1);
+      }
+      if (preset.bump) {
+        if (material.normalMap !== material.userData._baseNormal) {
+          material.normalMap = material.userData._baseNormal;
+          if (material.normalScale) material.normalScale.copy(material.userData._baseNormalScale);
+          material.needsUpdate = true;
+        }
+      } else if (material.normalMap) {
+        material.normalMap = null;
         material.needsUpdate = true;
       }
     }

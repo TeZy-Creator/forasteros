@@ -1,11 +1,16 @@
 import * as THREE from 'three';
+import { surfaceMaps } from '../core/pbr.js';
 
 const M = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.72, metalness: 0, ...o });
-const steel = () => M(0x9aa3ae, { metalness: 0.88, roughness: 0.26 });
-const darkSteel = () => M(0x4c525c, { metalness: 0.82, roughness: 0.36 });
-const gold = () => M(0xc9963a, { metalness: 0.9, roughness: 0.28 });
-const wood = (c = 0x8a5a32) => M(c, { roughness: 0.74 });
-const leather = () => M(0x352118, { roughness: 0.82 });
+// Blender detail maps shared by all weapon materials (normal + roughness).
+const metalMaps = surfaceMaps('metal', { repeat: 2, maps: ['normalMap', 'roughnessMap'] });
+const woodMaps = surfaceMaps('wood', { repeat: 1, maps: ['normalMap', 'roughnessMap'] });
+const leatherMaps = surfaceMaps('leather', { repeat: 2, maps: ['normalMap', 'roughnessMap'] });
+const steel = () => M(0x9aa3ae, { metalness: 0.88, roughness: 1, ...metalMaps });
+const darkSteel = () => M(0x4c525c, { metalness: 0.82, roughness: 1, ...metalMaps });
+const gold = () => M(0xc9963a, { metalness: 0.9, roughness: 1, ...metalMaps });
+const wood = (c = 0x8a5a32) => M(c, { roughness: 1, ...woodMaps });
+const leather = () => M(0x352118, { roughness: 1, ...leatherMaps });
 
 function add(g, geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
   const m = new THREE.Mesh(geo, mat);

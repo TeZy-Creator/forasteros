@@ -6,6 +6,7 @@ import '@fontsource/special-elite/latin-400.css';
 import './styles.css';
 import * as THREE from 'three';
 import { createTextures, signTexture } from './core/textures.js';
+import { whenSurfacesReady } from './core/pbr.js';
 import { createRenderer, createSky, normalizeQualityMode } from './core/render.js';
 import { Vfx } from './core/vfx.js';
 import { AudioEngine } from './core/audio.js';
@@ -49,6 +50,8 @@ async function boot() {
   const audio = new AudioEngine();
   const village = buildVillage(sys.scene, tex, vfx, signTexture);
   sys.setWorld({ sky, vfx, village });
+  await whenSurfacesReady(9000);
+  sys.applyGraphics(sys.tier); // now that map images exist, apply anisotropy/detail maps for the active tier
 
   const game = new Game({ ...sys, sky, vfx, audio, village, textures: tex });
 

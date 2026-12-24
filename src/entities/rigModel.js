@@ -1,27 +1,29 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createWeapon } from './weapons.js';
+import { surfaceMaps } from '../core/pbr.js';
 
 // Character material consolidation: instead of one MeshStandardMaterial per colour, each
 // rig uses a few per-rig category materials (cloth, leather, skin, hair, metal...) with
 // per-vertex colour. Rigid joint groups can then merge every part of a category into one
-// buffer, which cuts character draw calls substantially while keeping the same colours,
-// bump detail and joint animation.
+// buffer, which cuts character draw calls substantially. Surface detail (pores, weave,
+// leather grain, hair strands, hammered metal) comes from Blender normal + roughness maps.
+const SURF_MAPS = ['normalMap', 'roughnessMap'];
 const RIG_CATEGORY_STYLE = {
-  cloth:   { roughness: 0.90, metalness: 0, bump: () => bumpWeave(),   bumpScale: 0.45 },
-  leather: { roughness: 0.72, metalness: 0, bump: () => bumpLeather(), bumpScale: 0.40 },
-  skin:    { roughness: 0.63, metalness: 0, bump: () => bumpSkin(),    bumpScale: 0.10 },
-  hair:    { roughness: 0.86, metalness: 0, bump: () => bumpHair(),    bumpScale: 0.35 },
-  straw:   { roughness: 0.95, metalness: 0, bump: () => bumpStraw(),   bumpScale: 0.55 },
-  matte:   { roughness: 0.90, metalness: 0, bump: null,                bumpScale: 0 },
-  gloss:   { roughness: 0.30, metalness: 0, bump: null,                bumpScale: 0 },
-  metal:   { roughness: 0.32, metalness: 0.82, bump: () => bumpMetal(), bumpScale: 0.12 },
-  mapped:  { roughness: 0.92, metalness: 0, bump: () => bumpWeave(),   bumpScale: 0.40 },
+  cloth:   { roughness: 0.90, metalness: 0, normalScale: 0.85, maps: () => surfaceMaps('cloth', { repeat: 4, maps: SURF_MAPS }) },
+  leather: { roughness: 0.72, metalness: 0, normalScale: 0.90, maps: () => surfaceMaps('leather', { repeat: 3, maps: SURF_MAPS }) },
+  skin:    { roughness: 0.63, metalness: 0, normalScale: 0.70, maps: () => surfaceMaps('skin', { repeat: 2, maps: SURF_MAPS }) },
+  hair:    { roughness: 0.86, metalness: 0, normalScale: 1.00, maps: () => surfaceMaps('hair', { repeat: 2, maps: SURF_MAPS }) },
+  straw:   { roughness: 0.95, metalness: 0, normalScale: 0.90, maps: () => surfaceMaps('straw', { repeat: 3, maps: SURF_MAPS }) },
+  matte:   { roughness: 0.90, metalness: 0, normalScale: 0,    maps: null },
+  gloss:   { roughness: 0.30, metalness: 0, normalScale: 0,    maps: null },
+  metal:   { roughness: 0.32, metalness: 0.82, normalScale: 0.65, maps: () => surfaceMaps('metal', { repeat: 2, maps: SURF_MAPS }) },
+  mapped:  { roughness: 0.92, metalness: 0, normalScale: 0.70, maps: () => surfaceMaps('cloth', { repeat: 2, maps: SURF_MAPS }) },
 };
 function rigCategoryBase(desc) {
   if (desc.map) return 'mapped';
   if ((desc.metalness || 0) >= 0.5) return 'metal';
-  const kind = desc.bumpMap && desc.bumpMap.userData ? desc.bumpMap.userData.kind : null;
+  const kind = desc.kind || null;
   if (kind === 'straw') return 'straw';
   if (kind === 'leather') return 'leather';
   if (kind === 'weave') return 'cloth';
@@ -46,12 +48,29 @@ function mergeRigidChildren(group, getCatMat) {
     const desc = ch.userData.desc;
     const geo = ch.geometry;
     if (!geo || !geo.attributes || !geo.attributes.position) continue;
-    // Coloured copy keeps the shared GEO source buffers untouched.
+    // Coloured copy keeps the shared GEO source buffers untouched. Each part gets a
+    // small deterministic tint and a soft top/bottom occlusion baked into vertex colour,
+    // which adds depth to clothing folds without any extra draw calls.
+    ch.updateMatrix();
     const colored = geo.clone();
     const count = colored.attributes.position.count;
     const carr = new Float32Array(count * 3);
     const cr = desc.color.r, cg = desc.color.g, cb = desc.color.b;
-    for (let i = 0; i < count; i++) { carr[i * 3] = cr; carr[i * 3 + 1] = cg; carr[i * 3 + 2] = cb; }
+    const hash = Math.abs(Math.sin(cr * 12.9898 + cg * 78.233 + cb * 37.719) * 43758.5453);
+    const jitter = 0.93 + 0.12 * (hash - Math.floor(hash));
+    const shade = !!(desc.kind && desc.kind !== 'skin') && !!colored.attributes.normal;
+    let e = null, nrm = null;
+    if (shade) { e = new THREE.Matrix3().getNormalMatrix(ch.matrix).elements; nrm = colored.attributes.normal; }
+    for (let i = 0; i < count; i++) {
+      let f = jitter;
+      if (shade) {
+        const nx = nrm.getX(i), ny = nrm.getY(i), nz = nrm.getZ(i);
+        const tx = e[0] * nx + e[3] * ny + e[6] * nz, ty = e[1] * nx + e[4] * ny + e[7] * nz, tz = e[2] * nx + e[5] * ny + e[8] * nz;
+        const len = Math.hypot(tx, ty, tz) || 1;
+        f *= 0.90 + 0.14 * ((ty / len) * 0.5 + 0.5);
+      }
+      carr[i * 3] = cr * f; carr[i * 3 + 1] = cg * f; carr[i * 3 + 2] = cb * f;
+    }
     colored.setAttribute('color', new THREE.BufferAttribute(carr, 3));
     const key = rigCategoryKey(desc) + '|' + (colored.index ? 1 : 0) + '|' + Object.keys(colored.attributes).sort().join(',');
     let b = buckets.get(key);
@@ -90,87 +109,44 @@ function mergeRigidChildren(group, getCatMat) {
 
 // Shared geometry, denser than the first pass; every rig reuses these buffers.
 const GEO = {
-  sphere: new THREE.SphereGeometry(1, 20, 14),
-  sphereLo: new THREE.SphereGeometry(1, 10, 8),
+  sphere: new THREE.SphereGeometry(1, 28, 20),
+  sphereLo: new THREE.SphereGeometry(1, 14, 10),
   box: new THREE.BoxGeometry(1, 1, 1),
-  cyl: new THREE.CylinderGeometry(1, 1, 1, 16),
-  cylTop: new THREE.CylinderGeometry(0.86, 1, 1, 16),
-  cone: new THREE.ConeGeometry(1, 1, 12),
-  torus: new THREE.TorusGeometry(1, 0.25, 10, 24),
-  arm: new THREE.CapsuleGeometry(0.075, 0.24, 5, 12),
-  fore: new THREE.CapsuleGeometry(0.066, 0.22, 5, 12),
-  leg: new THREE.CapsuleGeometry(0.105, 0.27, 5, 12),
-  shin: new THREE.CapsuleGeometry(0.088, 0.25, 5, 12),
-  torso: new THREE.CapsuleGeometry(0.23, 0.32, 6, 16),
-  hand: new THREE.SphereGeometry(0.08, 12, 10),
-  finger: new THREE.CapsuleGeometry(0.021, 0.055, 3, 6),
-  thumb: new THREE.CapsuleGeometry(0.022, 0.035, 3, 6),
-  head: new THREE.SphereGeometry(0.16, 24, 18),
-  hairCap: new THREE.SphereGeometry(0.168, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
-  eye: new THREE.SphereGeometry(0.032, 10, 8),
-  pupil: new THREE.SphereGeometry(0.017, 10, 8),
-  glint: new THREE.SphereGeometry(0.0055, 6, 5),
-  poncho: new THREE.CylinderGeometry(0.22, 0.53, 0.64, 22, 1, true),
-  trim: new THREE.CylinderGeometry(0.505, 0.545, 0.075, 22, 1, true),
-  coat: new THREE.CylinderGeometry(0.25, 0.37, 0.64, 22, 1, true, 0.5, Math.PI * 2 - 1.0),
-  belt: new THREE.CylinderGeometry(1, 1.04, 1, 18),
-  disc: new THREE.CylinderGeometry(1, 1, 1, 24),
+  cyl: new THREE.CylinderGeometry(1, 1, 1, 24),
+  cylTop: new THREE.CylinderGeometry(0.86, 1, 1, 24),
+  cone: new THREE.ConeGeometry(1, 1, 14),
+  torus: new THREE.TorusGeometry(1, 0.25, 12, 32),
+  arm: new THREE.CapsuleGeometry(0.075, 0.24, 8, 16),
+  fore: new THREE.CapsuleGeometry(0.066, 0.22, 8, 16),
+  leg: new THREE.CapsuleGeometry(0.105, 0.27, 8, 18),
+  shin: new THREE.CapsuleGeometry(0.088, 0.25, 8, 16),
+  torso: new THREE.CapsuleGeometry(0.23, 0.32, 10, 22),
+  hand: new THREE.SphereGeometry(0.08, 18, 14),
+  finger: new THREE.CapsuleGeometry(0.021, 0.055, 4, 8),
+  thumb: new THREE.CapsuleGeometry(0.022, 0.035, 4, 8),
+  head: new THREE.SphereGeometry(0.16, 40, 30),
+  hairCap: new THREE.SphereGeometry(0.168, 36, 18, 0, Math.PI * 2, 0, Math.PI * 0.56),
+  eye: new THREE.SphereGeometry(0.032, 16, 12),
+  pupil: new THREE.SphereGeometry(0.017, 16, 12),
+  glint: new THREE.SphereGeometry(0.0055, 8, 6),
+  poncho: new THREE.CylinderGeometry(0.22, 0.53, 0.64, 32, 2, true),
+  trim: new THREE.CylinderGeometry(0.505, 0.545, 0.075, 32, 1, true),
+  coat: new THREE.CylinderGeometry(0.25, 0.37, 0.64, 32, 2, true, 0.5, Math.PI * 2 - 1.0),
+  belt: new THREE.CylinderGeometry(1, 1.04, 1, 28),
+  disc: new THREE.CylinderGeometry(1, 1, 1, 32),
 };
 
-// ---------- procedural surface detail (cached module-wide, no external files) ----------
+// Las superficies (tela, cuero, piel, pelo, paja, metal) usan mapas normales y de
+// rugosidad generados con Blender (src/core/pbr.js). Los antiguos bumps de canvas
+// quedan solo como marcador del tipo de material en las definiciones M().
 const TEX = {};
-function seeded(seed) {
-  let a = seed | 0;
-  return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-}
-function bumpTex(key, size, draw) {
-  if (TEX[key]) return TEX[key];
-  const c = document.createElement('canvas'); c.width = c.height = size;
-  const x = c.getContext('2d');
-  draw(x, size, seeded(key.length * 977 + size));
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.userData.kind = key.split(':')[0];
-  TEX[key] = t; return t;
-}
-const bumpWeave = () => bumpTex('weave', 64, (x, s) => {
-  x.fillStyle = '#7c7c7c'; x.fillRect(0, 0, s, s);
-  for (let i = 0; i < s; i += 4) {
-    const a = i % 8 === 0;
-    x.fillStyle = a ? 'rgba(255,255,255,0.32)' : 'rgba(0,0,0,0.30)'; x.fillRect(0, i, s, 1.6);
-    x.fillStyle = a ? 'rgba(0,0,0,0.22)' : 'rgba(255,255,255,0.22)'; x.fillRect(i, 0, 1.6, s);
-  }
-});
-const bumpLeather = () => bumpTex('leather', 64, (x, s, rnd) => {
-  x.fillStyle = '#808080'; x.fillRect(0, 0, s, s);
-  for (let i = 0; i < 220; i++) {
-    const px = rnd() * s, py = rnd() * s, rr = 1 + rnd() * 3.2;
-    x.fillStyle = rnd() > 0.5 ? 'rgba(255,255,255,0.17)' : 'rgba(0,0,0,0.19)';
-    x.beginPath(); x.ellipse(px, py, rr * 1.6, rr, rnd() * 3, 0, 6.3); x.fill();
-  }
-  x.strokeStyle = 'rgba(0,0,0,0.26)'; x.lineWidth = 1;
-  for (let i = 0; i < 12; i++) { const px = rnd() * s, py = rnd() * s; x.beginPath(); x.moveTo(px, py); x.lineTo(px + (rnd() - 0.5) * 18, py + (rnd() - 0.5) * 18); x.stroke(); }
-});
-const bumpSkin = () => bumpTex('skin', 48, (x, s, rnd) => {
-  x.fillStyle = '#808080'; x.fillRect(0, 0, s, s);
-  for (let i = 0; i < 520; i++) { x.fillStyle = rnd() > 0.5 ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.13)'; x.fillRect(rnd() * s, rnd() * s, 1.4, 1.4); }
-});
-const bumpHair = () => bumpTex('hair', 64, (x, s, rnd) => {
-  x.fillStyle = '#808080'; x.fillRect(0, 0, s, s);
-  for (let i = 0; i < s; i += 2) {
-    const off = (rnd() - 0.5) * 3;
-    x.strokeStyle = i % 4 === 0 ? 'rgba(255,255,255,0.28)' : 'rgba(0,0,0,0.3)'; x.lineWidth = 1.2;
-    x.beginPath(); x.moveTo(i + off, 0); x.bezierCurveTo(i + off + 3, s * 0.33, i + off - 3, s * 0.66, i + off + (rnd() - 0.5) * 4, s); x.stroke();
-  }
-});
-const bumpMetal = () => bumpTex('metal', 48, (x, s, rnd) => {
-  x.fillStyle = '#808080'; x.fillRect(0, 0, s, s);
-  for (let i = 0; i < 70; i++) { x.fillStyle = rnd() > 0.5 ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.2)'; x.fillRect(0, rnd() * s, s, 0.8); }
-});
-const bumpStraw = () => bumpTex('straw', 64, (x, s, rnd) => {
-  x.fillStyle = '#7c7c7c'; x.fillRect(0, 0, s, s);
-  for (let i = 0; i < s; i += 4) { x.fillStyle = 'rgba(0,0,0,0.28)'; x.fillRect(0, i, s, 1.2); }
-  for (let i = 0; i < 90; i++) { const px = rnd() * s * 0.5, py = Math.floor(rnd() * 16) * 4; x.fillStyle = rnd() > 0.5 ? 'rgba(255,255,255,0.3)' : 'rgba(0,0,0,0.22)'; x.fillRect(px, py + 0.6, s * 0.5, 1.6); }
-});
+const SURF = (kind) => ({ userData: { kind } });
+const bumpWeave = () => SURF('weave');
+const bumpLeather = () => SURF('leather');
+const bumpSkin = () => SURF('skin');
+const bumpHair = () => SURF('hair');
+const bumpMetal = () => SURF('metal');
+const bumpStraw = () => SURF('straw');
 function ponchoTex(color, accent) {
   const key = `poncho:${color}:${accent}`;
   if (TEX[key]) return TEX[key];
@@ -220,8 +196,7 @@ export function createRig(preset = {}, weaponKind = 'fists') {
     color: color && color.isColor ? color.clone() : new THREE.Color(color),
     roughness: o.roughness ?? 0.82,
     metalness: o.metalness ?? 0.0,
-    bumpMap: o.bumpMap || null,
-    bumpScale: o.bumpScale ?? 1,
+    kind: o.kind || (o.bumpMap && o.bumpMap.userData ? o.bumpMap.userData.kind : null),
     map: o.map || null,
     side: o.side ?? THREE.FrontSide,
   });
@@ -231,10 +206,13 @@ export function createRig(preset = {}, weaponKind = 'fists') {
     let mt = catMats.get(key);
     if (mt) return mt;
     const st = RIG_CATEGORY_STYLE[rigCategoryBase(desc)] || RIG_CATEGORY_STYLE.matte;
+    const surf = st.maps ? st.maps() : null;
     mt = new THREE.MeshStandardMaterial({
       color: 0xffffff, vertexColors: true,
-      roughness: st.roughness, metalness: st.metalness,
-      bumpMap: st.bump ? st.bump() : null, bumpScale: st.bumpScale,
+      roughness: surf && surf.roughnessMap ? 1 : st.roughness, metalness: st.metalness,
+      normalMap: surf && surf.normalMap ? surf.normalMap : null,
+      normalScale: new THREE.Vector2(st.normalScale, st.normalScale),
+      roughnessMap: surf && surf.roughnessMap ? surf.roughnessMap : null,
       side: desc.side === THREE.DoubleSide ? THREE.DoubleSide : THREE.FrontSide,
       map: desc.map || null,
     });
@@ -253,8 +231,8 @@ export function createRig(preset = {}, weaponKind = 'fists') {
 
   // ---------- materials (procedural bump detail on cloth, leather, skin and hair) ----------
   const skin = M(p.skin, { roughness: 0.62, bumpMap: bumpSkin(), bumpScale: 0.1 });
-  const skinDark = M(new THREE.Color(p.skin).multiplyScalar(0.8), { roughness: 0.66 });
-  const skinLight = M(new THREE.Color(p.skin).lerp(new THREE.Color(0xffe0c2), 0.22), { roughness: 0.58 });
+  const skinDark = M(new THREE.Color(p.skin).multiplyScalar(0.8), { roughness: 0.66, kind: 'skin' });
+  const skinLight = M(new THREE.Color(p.skin).lerp(new THREE.Color(0xffe0c2), 0.22), { roughness: 0.58, kind: 'skin' });
   const hair = M(p.hair, { roughness: 0.86, bumpMap: bumpHair(), bumpScale: 0.35 });
   const hairDark = M(new THREE.Color(p.hair).multiplyScalar(0.78), { roughness: 0.88 });
   const top = M(p.top, { roughness: 0.9, bumpMap: bumpWeave(), bumpScale: 0.45 });
@@ -271,12 +249,14 @@ export function createRig(preset = {}, weaponKind = 'fists') {
   const accent = M(p.accent, { roughness: 0.86, bumpMap: bumpWeave(), bumpScale: 0.35 });
   const accentDark = M(new THREE.Color(p.accent).multiplyScalar(0.72), { roughness: 0.88 });
   const gold = M(0xc19a4f, { metalness: 0.82, roughness: 0.3, bumpMap: bumpMetal(), bumpScale: 0.12 });
-  const eyeW = M(0xefe7d8, { roughness: 0.28 });
-  const iris = M(new THREE.Color(p.eye).lerp(new THREE.Color(0x6f4520), 0.3), { roughness: 0.25 });
-  const pupil = M(p.eye, { roughness: 0.18 });
-  const glint = M(0xffffff, { roughness: 0.1, emissive: 0xffffff, emissiveIntensity: 0.3 });
-  const lip = M(new THREE.Color(p.skin).lerp(new THREE.Color(0x4a1c16), 0.5), { roughness: 0.7 });
-  const lipLower = M(new THREE.Color(p.skin).lerp(new THREE.Color(0x7a2e24), 0.35), { roughness: 0.68 });
+  const eyeW = M(0xefe7d8, { roughness: 0.20 });
+  const iris = M(new THREE.Color(p.eye).lerp(new THREE.Color(0x6f4520), 0.3), { roughness: 0.16 });
+  const pupil = M(p.eye, { roughness: 0.08 });
+  const glint = M(0xffffff, { roughness: 0.1, emissive: 0xffffff, emissiveIntensity: 0.42 });
+  const lip = M(new THREE.Color(p.skin).lerp(new THREE.Color(0x4a1c16), 0.5), { roughness: 0.7, kind: 'skin' });
+  const lipLower = M(new THREE.Color(p.skin).lerp(new THREE.Color(0x7a2e24), 0.35), { roughness: 0.68, kind: 'skin' });
+  const mouthLine = M(new THREE.Color(p.skin).multiplyScalar(0.4), { roughness: 0.8, kind: 'skin' });
+  const nailMat = M(new THREE.Color(p.skin).lerp(new THREE.Color(0xf2d9c4), 0.4), { roughness: 0.38, kind: 'skin' });
 
   const root = new THREE.Group();
   root.scale.setScalar(p.scale);
@@ -314,6 +294,12 @@ export function createRig(preset = {}, weaponKind = 'fists') {
   addMesh(hips, GEO.box, leather, [-0.2 * bk, -0.03, 0.055], [0.1, 0.16, 0.15], [0, 0.22, 0.06]);
   addMesh(hips, GEO.box, leatherD, [-0.203 * bk, 0.035, 0.06], [0.112, 0.065, 0.162], [0, 0.22, 0.06], false);
   addMesh(hips, GEO.sphereLo, gold, [-0.265 * bk, 0.0, 0.088], [0.018, 0.018, 0.018], [0, 0, 0], false);
+  // remaches del cinturón
+  for (const rx of [-0.105, -0.066, 0.066, 0.105]) {
+    const t = rx / 0.255;
+    const zz = 0.19 * bk * Math.sqrt(Math.max(0.05, 1 - t * t)) + 0.009;
+    addMesh(torso, GEO.sphereLo, gold, [rx * bk * fem, 0.055, zz], [0.011, 0.011, 0.008], [0, 0, 0], false);
+  }
 
   if (p.apron) {
     const apronMat = M(p.apronColor, { roughness: 0.92, bumpMap: bumpWeave(), bumpScale: 0.5 });
@@ -341,8 +327,8 @@ export function createRig(preset = {}, weaponKind = 'fists') {
     addMesh(torso, GEO.trim, M(0xd1b56a, { roughness: 0.9, side: THREE.DoubleSide }), [0, 0.04, 0], [bk * 0.99, 0.6, 0.8]);
     addMesh(torso, GEO.torus, pcCollar, [0, 0.575, 0], [0.24 * bk, 0.24 * bk, 0.36], [Math.PI / 2, 0, 0]);
     // woollen fringe around the hem
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2 + 0.26;
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2 + 0.26;
       addMesh(torso, GEO.box, trimCol, [Math.sin(a) * 0.535 * bk, -0.105, Math.cos(a) * 0.535 * bk * 0.82], [0.034, 0.085, 0.022], [0, a, 0], false);
     }
   }
@@ -404,31 +390,58 @@ export function createRig(preset = {}, weaponKind = 'fists') {
 
   // ---------- head ----------
   const head = new THREE.Group(); head.position.set(0, 0.6, 0); torso.add(head);
+  // neck with tendons and Adam's apple
   addMesh(head, GEO.cyl, skinDark, [0, 0.03, 0], [0.075, 0.13, 0.075]);
+  for (const s of [-1, 1]) addMesh(head, GEO.fore, skinDark, [s * 0.047, 0.055, 0.03], [0.045, 0.72, 0.05], [0.12, 0, s * 0.24], false);
+  addMesh(head, GEO.sphere, skin, [0, 0.082, 0.076], [0.02, 0.03, 0.016], [0.1, 0, 0], false);
+  // skull, jaw and chin
   addMesh(head, GEO.head, skin, [0, 0.17, 0], [0.95, 1.06, 0.95]);
   addMesh(head, GEO.sphere, skin, [0, 0.115, 0.042], [0.125, 0.105, 0.115]);
+  addMesh(head, GEO.sphere, skin, [0, 0.085, 0.045], [0.108 * fem, 0.072, 0.102]);
+  addMesh(head, GEO.sphere, skin, [0, 0.064, 0.109], [0.044 * fem, 0.033, 0.034], [0.15, 0, 0]);
   for (const s of [-1, 1]) {
-    addMesh(head, GEO.sphere, skin, [s * 0.082, 0.14, 0.1], [0.058, 0.058, 0.045], [0, 0, 0], false);
+    addMesh(head, GEO.sphere, skin, [s * 0.076, 0.094, 0.035], [0.034, 0.046, 0.05], [0, 0, s * 0.2], false);
+    addMesh(head, GEO.sphere, skin, [s * 0.078, 0.138, 0.092], [0.05, 0.052, 0.04], [0, 0, 0], false);
+    addMesh(head, GEO.sphere, skin, [s * 0.09, 0.168, 0.082], [0.036, 0.024, 0.034], [0, 0, s * -0.25], false);
+    addMesh(head, GEO.sphere, skinDark, [s * 0.121, 0.2, 0.052], [0.03, 0.048, 0.046], [0, 0, 0], false);
+    addMesh(head, GEO.sphere, skin, [s * 0.056, 0.223, 0.126], [0.048, 0.012, 0.022], [0.18, 0, s * -0.12], false);
+    addMesh(head, GEO.sphere, skinDark, [s * 0.057, 0.197, 0.124], [0.043, 0.033, 0.026], [0, 0, 0], false);
+    // ear: helix ring and lobe
     addMesh(head, GEO.sphere, skin, [s * 0.152, 0.165, 0.0], [0.035, 0.06, 0.032]);
-    addMesh(head, GEO.sphere, skinDark, [s * 0.16, 0.165, 0.006], [0.016, 0.032, 0.02], [0, 0, 0], false);
+    addMesh(head, GEO.sphere, skinDark, [s * 0.161, 0.166, 0.006], [0.017, 0.036, 0.021], [0, 0, 0], false);
+    addMesh(head, GEO.torus, skinDark, [s * 0.16, 0.168, 0.003], [0.026, 0.044, 0.022], [0, s * 1.15, 0.15], false);
+    addMesh(head, GEO.sphere, skin, [s * 0.154, 0.132, 0.004], [0.02, 0.02, 0.02], [0, 0, 0], false);
   }
-  // nose bridge + tip
+  // nose: bridge, tip, wings and nostrils
   addMesh(head, GEO.sphere, skin, [0, 0.156, 0.15], [0.03, 0.062, 0.045], [-0.12, 0, 0]);
-  addMesh(head, GEO.sphere, skinLight, [0, 0.136, 0.175], [0.031, 0.029, 0.03], [0, 0, 0], false);
+  addMesh(head, GEO.sphere, skinLight, [0, 0.136, 0.176], [0.031, 0.029, 0.03], [0, 0, 0], false);
+  for (const s of [-1, 1]) {
+    addMesh(head, GEO.sphere, skin, [s * 0.022, 0.129, 0.157], [0.015, 0.016, 0.019], [0, 0, s * 0.2], false);
+    addMesh(head, GEO.sphere, skinDark, [s * 0.016, 0.123, 0.17], [0.0105, 0.0065, 0.009], [0.25, 0, 0], false);
+  }
   // eyes, lids, brows
   for (const s of [-1, 1]) {
-    addMesh(head, GEO.eye, eyeW, [s * 0.057, 0.198, 0.132], [1, 0.82, 0.62], [0, 0, 0], false);
-    addMesh(head, GEO.pupil, iris, [s * 0.057, 0.197, 0.1515], [1.28, 1.28, 0.6], [0, 0, 0], false);
-    addMesh(head, GEO.pupil, pupil, [s * 0.057, 0.197, 0.157], [0.82, 0.82, 0.5], [0, 0, 0], false);
-    addMesh(head, GEO.glint, glint, [s * 0.057 + 0.006, 0.204, 0.161], [1, 1, 1], [0, 0, 0], false);
-    addMesh(head, GEO.box, skinDark, [s * 0.057, 0.2135, 0.145], [0.062, 0.012, 0.024], [0.25, 0, s * 0.08], false);
-    addMesh(head, GEO.box, hair, [s * 0.06, 0.238 + (p.feminine ? 0.006 : 0), 0.147], [p.feminine ? 0.062 : 0.075, p.feminine ? 0.016 : 0.022, 0.03], [0.1, 0, s * (p.angry ? 0.3 : 0.06)], false);
+    addMesh(head, GEO.eye, eyeW, [s * 0.055, 0.198, 0.132], [0.86, 0.76, 0.58], [0, 0, 0], false);
+    addMesh(head, GEO.pupil, iris, [s * 0.055, 0.197, 0.1503], [1.15, 1.15, 0.56], [0, 0, 0], false);
+    addMesh(head, GEO.torus, pupil, [s * 0.055, 0.197, 0.1533], [0.0165, 0.0165, 0.006], [0, 0, 0], false);
+    addMesh(head, GEO.pupil, pupil, [s * 0.055, 0.197, 0.1553], [0.74, 0.74, 0.46], [0, 0, 0], false);
+    addMesh(head, GEO.glint, glint, [s * 0.055 + 0.0058, 0.204, 0.159], [1, 1, 1], [0, 0, 0], false);
+    // eyelids: upper fold, lower lid and lash line
+    addMesh(head, GEO.sphere, skinDark, [s * 0.055, 0.2135, 0.142], [0.036, 0.0105, 0.02], [0.35, 0, s * 0.06], false);
+    addMesh(head, GEO.sphere, skin, [s * 0.055, 0.1825, 0.139], [0.033, 0.0075, 0.017], [-0.15, 0, s * 0.04], false);
+    addMesh(head, GEO.box, hairDark, [s * 0.055, 0.209, 0.149], [0.04, 0.0036, 0.009], [0.3, 0, s * 0.08], false);
+    addMesh(head, GEO.box, hair, [s * 0.058, 0.236 + (p.feminine ? 0.006 : 0), 0.146], [p.feminine ? 0.056 : 0.068, p.feminine ? 0.014 : 0.02, 0.028], [0.1, 0, s * (p.angry ? 0.3 : 0.06)], false);
     addMesh(head, GEO.box, hairDark, [s * 0.105, 0.231 + (p.feminine ? 0.006 : 0), 0.132], [0.028, 0.016, 0.026], [0.1, s * -0.35, s * (p.angry ? 0.18 : -0.1)], false);
   }
-  // mouth
-  addMesh(head, GEO.box, lip, [0, 0.086, 0.146], [p.feminine ? 0.058 : 0.074, 0.018, 0.026], [0.12, 0, 0], false);
-  addMesh(head, GEO.box, lipLower, [0, 0.071, 0.142], [p.feminine ? 0.052 : 0.062, 0.016, 0.024], [0.2, 0, 0], false);
-  for (const s of [-1, 1]) addMesh(head, GEO.box, lip, [s * 0.036, 0.08, 0.143], [0.02, 0.011, 0.02], [0.12, 0, s * (p.angry ? -0.35 : 0.12)], false);
+  // mouth: rounded lips, cupid's bow, corners and mouth line
+  const lipW = p.feminine ? 0.052 : 0.062;
+  addMesh(head, GEO.sphere, lip, [0, 0.088, 0.146], [lipW, 0.011, 0.014], [0.12, 0, 0], false);
+  addMesh(head, GEO.sphere, lipLower, [0, 0.074, 0.145], [lipW * 0.88, 0.014, 0.017], [0.2, 0, 0], false);
+  addMesh(head, GEO.box, mouthLine, [0, 0.0812, 0.147], [lipW * 1.25, 0.0032, 0.006], [0.12, 0, 0], false);
+  for (const s of [-1, 1]) {
+    addMesh(head, GEO.sphere, lip, [s * 0.015, 0.093, 0.149], [0.017, 0.008, 0.011], [0.1, 0, s * -0.25], false);
+    addMesh(head, GEO.sphere, lip, [s * 0.038, 0.081, 0.142], [0.014, 0.008, 0.012], [0.12, 0, s * (p.angry ? -0.45 : 0.15)], false);
+  }
 
   // hair
   const hs = p.hairStyle;
@@ -437,9 +450,20 @@ export function createRig(preset = {}, weaponKind = 'fists') {
     addMesh(head, GEO.sphere, hair, [0, 0.13, -0.085], [0.152, 0.16, 0.105]);
     addMesh(head, GEO.sphere, hair, [0, 0.272, -0.02], [0.148, 0.064, 0.142], [-0.12, 0, 0]);
     for (const s of [-1, 1]) addMesh(head, GEO.sphere, hair, [s * 0.143, 0.195, 0.045], [0.032, 0.07, 0.048], [0, 0, s * 0.12], false);
+    // sideburns and layered side clumps for volume
+    for (const s of [-1, 1]) {
+      addMesh(head, GEO.sphere, hairDark, [s * 0.148, 0.235, 0.0], [0.034, 0.085, 0.07], [0, 0, s * 0.15], false);
+      addMesh(head, GEO.box, hair, [s * 0.137, 0.157, 0.058], [0.02, 0.065, 0.034], [0.08, s * 0.2, s * 0.05], false);
+    }
+    // face-framing locks on longer styles
+    if (hs !== 'short') {
+      for (const s of [-1, 1]) addMesh(head, GEO.sphere, hair, [s * 0.118, 0.14, 0.082], [0.026, 0.085, 0.03], [0.05, 0, s * 0.12], false);
+    }
     if (hs === 'short') {
       addMesh(head, GEO.sphere, hair, [0.038, 0.288, 0.078], [0.1, 0.05, 0.075], [0.3, 0.2, -0.16], false);
       addMesh(head, GEO.sphere, hairDark, [-0.07, 0.278, 0.062], [0.075, 0.048, 0.07], [0.25, -0.2, 0.2], false);
+      addMesh(head, GEO.sphere, hair, [-0.02, 0.297, 0.04], [0.09, 0.036, 0.08], [0.15, 0.1, 0.12], false);
+      addMesh(head, GEO.sphere, hairDark, [0.09, 0.268, 0.03], [0.055, 0.045, 0.07], [0.1, 0.3, -0.25], false);
     }
   }
   if (hs === 'braid') {
@@ -495,19 +519,24 @@ export function createRig(preset = {}, weaponKind = 'fists') {
     addMesh(head, GEO.sphere, bc, [0, 0.07, 0.076], [0.146, 0.14, 0.108]);
     addMesh(head, GEO.sphere, bc, [0, 0.015, 0.092], [0.1, 0.15, 0.085]);
     addMesh(head, GEO.sphere, bcD, [0, -0.048, 0.085], [0.068, 0.085, 0.062], [0.12, 0, 0], false);
+    addMesh(head, GEO.sphere, bc, [0, -0.03, 0.108], [0.055, 0.075, 0.055], [0.15, 0, 0], false);
+    addMesh(head, GEO.sphere, bc, [0, 0.126, 0.158], [0.062, 0.017, 0.026], [0, 0, 0], false);
     for (const s of [-1, 1]) {
       addMesh(head, GEO.sphere, bc, [s * 0.132, 0.155, 0.022], [0.038, 0.115, 0.065]);
       addMesh(head, GEO.sphere, bcD, [s * 0.102, 0.045, 0.098], [0.045, 0.09, 0.055], [0, 0, s * 0.25], false);
       addMesh(head, GEO.box, bc, [s * 0.045, 0.124, 0.156], [0.084, 0.03, 0.038], [0, 0, s * 0.24], false);
       addMesh(head, GEO.box, bcD, [s * 0.088, 0.113, 0.148], [0.03, 0.062, 0.03], [0, 0, s * 0.46], false);
+      addMesh(head, GEO.sphere, bc, [s * 0.126, 0.15, 0.048], [0.04, 0.07, 0.055], [0, 0, s * 0.3], false);
+      addMesh(head, GEO.sphere, bcD, [s * 0.04, 0.018, 0.122], [0.04, 0.052, 0.04], [0, 0, s * 0.2], false);
     }
   } else if (p.beard === 'mustache') {
+    addMesh(head, GEO.sphere, hair, [0, 0.123, 0.158], [0.026, 0.014, 0.022], [0, 0, 0], false);
     for (const s of [-1, 1]) {
       addMesh(head, GEO.box, hair, [s * 0.045, 0.122, 0.155], [0.082, 0.028, 0.035], [0, 0, s * 0.22], false);
       addMesh(head, GEO.box, hair, [s * 0.09, 0.118, 0.148], [0.028, 0.05, 0.028], [0, 0, s * 0.5], false);
     }
   } else if (p.beard === 'stubble') {
-    const st = M(new THREE.Color(p.hair).lerp(new THREE.Color(p.skin), 0.45), { roughness: 0.95 });
+    const st = M(new THREE.Color(p.hair).lerp(new THREE.Color(p.skin), 0.45), { roughness: 0.95, kind: 'skin' });
     addMesh(head, GEO.sphere, st, [0, 0.08, 0.052], [0.146, 0.112, 0.116]);
     addMesh(head, GEO.sphere, st, [0, 0.042, 0.072], [0.104, 0.07, 0.085], [0, 0, 0], false);
   }
@@ -561,7 +590,6 @@ export function createRig(preset = {}, weaponKind = 'fists') {
   const armX = 0.295 * bk * (p.feminine ? 0.94 : 1);
   const wrapMat = accentDark;
   const gloveMat = M(0x2a1a12, { roughness: 0.68, bumpMap: bumpLeather(), bumpScale: 0.35 });
-  const mittMat = M(0xcdbb9a, { roughness: 0.95, bumpMap: bumpWeave(), bumpScale: 0.4 });
   function makeArm(side) {
     const arm = new THREE.Group(); arm.position.set(side * armX, 0.475, 0); torso.add(arm);
     if (p.shoulderPads) {
@@ -584,13 +612,23 @@ export function createRig(preset = {}, weaponKind = 'fists') {
       addMesh(elbow, GEO.cyl, p.rolledSleeves ? wrapMat : leather, [0, -0.235, 0], [0.076 * bk, 0.02, 0.076 * bk], [0, 0, 0], false);
     }
     const handMat = p.gloves ? gloveMat : skin;
-    addMesh(elbow, GEO.hand, handMat, [0, -0.318, 0.012], [0.92, 1.02, 0.82]);
+    addMesh(elbow, GEO.hand, handMat, [0, -0.318, 0.012], [0.88, 0.98, 0.8]);
     addMesh(elbow, GEO.thumb, handMat, [-side * 0.062, -0.302, 0.045], [1, 1, 1], [0.5, 0, -side * 0.6], false);
+    addMesh(elbow, GEO.thumb, handMat, [-side * 0.075, -0.336, 0.07], [0.9, 0.9, 0.9], [0.9, 0, -side * 0.5], false);
+    // four fingers in two phalanges, with knuckles and nails
+    for (let f = 0; f < 4; f++) {
+      const fx = (f - 1.5) * 0.026;
+      const len = [0.82, 0.98, 0.94, 0.76][f];
+      const sp = (f - 1.5) * 0.07;
+      addMesh(elbow, GEO.finger, handMat, [fx, -0.383, 0.026], [0.95, len, 0.95], [0.22, 0, sp], false);
+      addMesh(elbow, GEO.finger, handMat, [fx + sp * 0.012, -0.41, 0.04], [0.82, len * 0.82, 0.82], [0.48, 0, sp * 1.3], false);
+      addMesh(elbow, GEO.sphereLo, handMat, [fx, -0.367, 0.048], [0.017, 0.016, 0.015], [0, 0, 0], false);
+      if (!p.gloves) addMesh(elbow, GEO.sphereLo, nailMat, [fx + sp * 0.014, -0.443, 0.052], [0.011, 0.014, 0.006], [0.5, 0, sp * 1.3], false);
+    }
     if (p.gloves) {
       addMesh(elbow, GEO.box, leatherD, [0, -0.288, 0.04], [0.118, 0.048, 0.09], [0.1, 0, 0], false);
-      addMesh(elbow, GEO.box, mittMat, [0, -0.348, 0.032], [0.104, 0.07, 0.075], [0.1, 0, 0], false);
-    } else {
-      for (let f = -1; f <= 1; f++) addMesh(elbow, GEO.finger, skin, [f * 0.03, -0.385, 0.024], [1, 1, 1], [0.25, 0, 0], false);
+      addMesh(elbow, GEO.box, leatherD, [0, -0.362, 0.042], [0.11, 0.02, 0.085], [0.15, 0, 0], false);
+      addMesh(elbow, GEO.box, leatherD, [0, -0.398, 0.042], [0.096, 0.026, 0.062], [0.32, 0, 0], false);
     }
     return { arm, elbow };
   }
@@ -599,18 +637,26 @@ export function createRig(preset = {}, weaponKind = 'fists') {
 
   // ---------- legs & boots ----------
   const kneePatchMat = M(new THREE.Color(p.pants).multiplyScalar(0.86), { roughness: 0.94, bumpMap: bumpWeave(), bumpScale: 0.4 });
+  const bootlaceMat = leatherD;
   function makeLeg(side) {
     const leg = new THREE.Group(); leg.position.set(side * 0.145 * bk, -0.05, 0); hips.add(leg);
     addMesh(leg, GEO.leg, pants, [0, -0.19, 0], [bk * (p.feminine ? 0.92 : 1), 1, bk * 0.95]);
+    // trouser folds on the thigh and knee
+    addMesh(leg, GEO.torus, pants, [0, -0.33, 0.006], [0.098 * bk * (p.feminine ? 0.92 : 1), 0.1, 0.082], [Math.PI / 2 + 0.12, 0, 0.08], false);
     const knee = new THREE.Group(); knee.position.set(0, -0.41, 0); leg.add(knee);
     addMesh(knee, GEO.shin, pants, [0, -0.2, 0], [bk * 0.9, 1, bk * 0.9]);
+    addMesh(knee, GEO.torus, pants, [0, -0.03, 0.004], [0.094 * bk, 0.108, 0.086], [Math.PI / 2 + 0.1, 0, -0.06], false);
+    addMesh(knee, GEO.torus, pants, [0, -0.115, 0.002], [0.088 * bk, 0.1, 0.082], [Math.PI / 2 - 0.08, 0, 0.05], false);
     if (p.rolledSleeves || p.apron) addMesh(knee, GEO.box, kneePatchMat, [0, -0.02, 0.062], [0.115, 0.1, 0.04], [0.08, 0, 0], false);
     addMesh(knee, GEO.cyl, boots, [0, -0.322, 0.004], [0.108 * bk, 0.2, 0.105 * bk]);
     addMesh(knee, GEO.cyl, bootCuffMat, [0, -0.245, 0.004], [0.121 * bk, 0.072, 0.118 * bk]);
+    addMesh(knee, GEO.torus, bootCuffMat, [0, -0.35, 0.002], [0.09 * bk, 0.098, 0.086 * bk], [Math.PI / 2 + 0.06, 0, 0], false);
     addMesh(knee, GEO.box, boots, [0, -0.405, 0.06], [0.17 * bk, 0.12, 0.27]);
     addMesh(knee, GEO.sphere, boots, [0, -0.412, 0.186], [0.083 * bk, 0.056, 0.075]);
     addMesh(knee, GEO.box, leatherD, [0, -0.47, 0.06], [0.19 * bk, 0.038, 0.305], [0, 0, 0], false);
+    addMesh(knee, GEO.box, leatherD, [0, -0.482, -0.05], [0.172 * bk, 0.03, 0.115], [0, 0, 0], false);
     addMesh(knee, GEO.box, leatherD, [0, -0.452, -0.075], [0.17 * bk, 0.055, 0.08], [0, 0, 0], false);
+    for (let i = 0; i < 3; i++) addMesh(knee, GEO.box, bootlaceMat, [0, -0.335 - i * 0.032, 0.098 + i * 0.008], [0.082, 0.011, 0.018], [0.22, 0, (i % 2 ? 0.1 : -0.1)], false);
     addMesh(knee, GEO.box, gold, [0, -0.305, 0.108 * bk + 0.004], [0.05, 0.042, 0.022], [0, 0, 0], false);
     return { leg, knee };
   }
