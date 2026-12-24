@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FORASTEROS — Nadie sale de Vado Negro gratis</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' fill='%23070b11'/%3E%3Cpath d='M12 2l2.6 6.6L21 11l-6.4 2.4L12 20l-2.6-6.6L3 11l6.4-2.4z' fill='%23ff8a3a'/%3E%3C/svg%3E" />
+  <meta name="description" content="FORASTEROS: cooperativo local para 2 jugadores (o 1) en Vado Negro, 1897. Sobrevive a seis rondas contra todo el pueblo y su alcalde, o entra en el modo infinito." />
+</head>
+<body class="in-menu">
+  <canvas id="game"></canvas>
+
+  <div id="ui">
+    <!-- ================= HUD ================= -->
+    <div id="hud" class="hidden">
+      <div class="hud-top">
+        <div class="hud-left">
+          <div class="pcard" id="hud-p1">
+            <div class="pc-badge">M</div>
+            <div class="pc-info">
+              <div class="pc-row"><span class="pc-name">MARA</span><span class="pc-weapon">Puños curtidos</span></div>
+              <div class="pc-hp"><div class="pc-hp-ghost"></div><div class="hp-fill"></div><span class="hp-text">110</span></div>
+              <div class="pc-row pc-sub"><span class="pc-dash"><i class="dash-fill"></i></span><span class="pc-combo"></span></div>
+            </div>
+            <div class="pc-down"><span class="down-text"></span></div>
+          </div>
+          <div class="pcard p2" id="hud-p2">
+            <div class="pc-badge">I</div>
+            <div class="pc-info">
+              <div class="pc-row"><span class="pc-name">IKER</span><span class="pc-weapon">Puños curtidos</span></div>
+              <div class="pc-hp"><div class="pc-hp-ghost"></div><div class="hp-fill"></div><span class="hp-text">110</span></div>
+              <div class="pc-row pc-sub"><span class="pc-dash"><i class="dash-fill"></i></span><span class="pc-combo"></span></div>
+            </div>
+            <div class="pc-down"><span class="down-text"></span></div>
+          </div>
+        </div>
+        <div class="hud-center">
+          <div id="round-label">RONDA 1 / 6</div>
+          <div id="round-name">El recibimiento</div>
+          <div id="enemy-left">Quedan 9 vecinos</div>
+        </div>
+        <div class="hud-right">
+          <div class="stat"><span class="stat-k">TIEMPO</span><span id="hud-timer">00:00</span></div>
+          <div class="stat"><span class="stat-k">BAJAS</span><span id="hud-kills">0</span></div>
+          <div class="stat"><span class="stat-k">PUNTOS</span><span id="hud-score">0</span></div>
+        </div>
+      </div>
+
+      <div id="bossbar" class="hidden">
+        <div class="boss-head">
+          <span class="boss-name">ALCALDE BARTOLO</span>
+          <span class="boss-sub">Verdugo de Vado Negro</span>
+          <span class="boss-pct">100%</span>
+        </div>
+        <div class="boss-track">
+          <div class="boss-ghost"></div>
+          <div class="boss-fill"></div>
+          <span class="boss-notch" style="left:66%"></span>
+          <span class="boss-notch" style="left:33%"></span>
+        </div>
+      </div>
+
+      <div id="hints">
+        <span class="hint-p1"><kbd>W A S D</kbd> moverse <i>·</i> <kbd>F</kbd> atacar <i>·</i> <kbd>G</kbd> esquivar</span>
+        <span class="hint-p2"><kbd>← ↑ ↓ →</kbd> moverse <i>·</i> <kbd>,</kbd> atacar <i>·</i> <kbd>.</kbd> esquivar</span>
+        <span class="hint-esc"><kbd>Esc</kbd> pausa</span>
+      </div>
+    </div>
+
+    <!-- ================= BANNER / TOASTS / DMG ================= -->
+    <div id="banner" class="banner">
+      <div id="banner-kicker"></div>
+      <div id="banner-title"></div>
+      <div class="banner-rule"></div>
+      <div id="banner-desc"></div>
+    </div>
+    <div id="toasts"></div>
+    <div id="dmg-layer"></div>
+    <div id="labels"></div>
+    <div id="debug-chip" class="hidden"><span id="debug-title"></span><span id="debug-sub"></span></div>
+
+    <!-- ================= MENU ================= -->
+    <section id="menu">
+      <div class="menu-top">
+        <div class="brand">
+          <span class="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2.6 6.6L21 11l-6.4 2.4L12 20l-2.6-6.6L3 11l6.4-2.4z"/><circle cx="12" cy="11" r="2.4"/></svg></span>
+          <span>VADO NEGRO</span><i>·</i><span class="brand-year">1897</span>
+        </div>
+        <div class="menu-tools">
+          <button id="btn-quality" class="tool-btn" type="button"><span id="quality-label">GRÁFICOS: ALTOS</span></button>
+          <button id="btn-mute" class="tool-btn" type="button"><span id="mute-label">SONIDO: SÍ</span></button>
+        </div>
+      </div>
+
+      <div class="menu-main">
+        <div class="menu-copy">
+          <div class="kicker"><span class="kicker-line"></span>COOPERATIVO LOCAL · 1–2 JUGADORES</div>
+          <h1 class="title">FORAS<span>TEROS</span></h1>
+          <div class="tagline">Nadie sale del pueblo gratis.</div>
+          <p class="story">Solo querían arreglar el eje roto de su carreta. El herrero sonrió, pidió sus carteras y, cuando dijeron que no, <em>Vado Negro cerró el portón</em>. Ahora Mara e Iker tienen hasta el alba para abrirse paso a golpes, ronda tras ronda, contra todo el pueblo… y el alcalde Bartolo ya está afilando su mazo.</p>
+
+          <div class="modes">
+            <div class="mode-group">
+              <div class="mode-group-head"><span>CAMPAÑA</span><em>6 rondas · 6 armas · 1 alcalde</em></div>
+              <div class="mode-pair">
+                <button id="btn-coop" class="mode-card" type="button">
+                  <span class="mode-icon">
+                    <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="11" cy="10" r="4"/><path d="M3.5 26c0-5 3.2-8 7.5-8s7.5 3 7.5 8z"/><circle cx="22" cy="11" r="3.6"/><path d="M16.5 26c.4-4.6 2.7-7.2 5.8-7.2 3 0 5.4 2.4 5.7 7.2z"/></svg>
+                  </span>
+                  <span class="mode-body">
+                    <span class="mode-name">2 JUGADORES</span>
+                    <span class="mode-sub">Cooperativo local · si uno cae, el otro lo reanima</span>
+                  </span>
+                  <span class="mode-cta">JUGAR <i>→</i></span>
+                </button>
+                <button id="btn-solo" class="mode-card teal" type="button">
+                  <span class="mode-icon">
+                    <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="9.5" r="4.6"/><path d="M6.5 27c0-6 4.2-9.6 9.5-9.6s9.5 3.6 9.5 9.6z"/></svg>
+                  </span>
+                  <span class="mode-body">
+                    <span class="mode-name">1 JUGADOR</span>
+                    <span class="mode-sub">En solitario · más aguante y una turba algo más corta</span>
+                  </span>
+                  <span class="mode-cta">JUGAR <i>→</i></span>
+                </button>
+              </div>
+            </div>
+            <div class="mode-group endless-group">
+              <div class="mode-group-head"><span>MODO INFINITO</span><em id="endless-record">RÉCORD: —</em></div>
+              <div class="mode-pair">
+                <button id="btn-endless" class="mode-card endless" type="button">
+                  <span class="mode-icon">
+                    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M9.2 11.6c-2.9 0-5.2 2-5.2 4.4s2.3 4.4 5.2 4.4c5 0 8.6-8.8 13.6-8.8 2.9 0 5.2 2 5.2 4.4s-2.3 4.4-5.2 4.4c-5 0-8.6-8.8-13.6-8.8z"/></svg>
+                  </span>
+                  <span class="mode-body">
+                    <span class="mode-name">INFINITO · 2 JUGADORES</span>
+                    <span class="mode-sub">Rondas sin final · cada asedio trae más turba y alcaldes de regreso</span>
+                  </span>
+                  <span class="mode-cta">JUGAR <i>→</i></span>
+                </button>
+                <button id="btn-endless-solo" class="mode-card endless teal" type="button">
+                  <span class="mode-icon">
+                    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M9.2 11.6c-2.9 0-5.2 2-5.2 4.4s2.3 4.4 5.2 4.4c5 0 8.6-8.8 13.6-8.8 2.9 0 5.2 2 5.2 4.4s-2.3 4.4-5.2 4.4c-5 0-8.6-8.8-13.6-8.8z"/></svg>
+                  </span>
+                  <span class="mode-body">
+                    <span class="mode-name">INFINITO · 1 JUGADOR</span>
+                    <span class="mode-sub">En solitario · ¿cuántas rondas aguantas antes de que caiga el alba?</span>
+                  </span>
+                  <span class="mode-cta">JUGAR <i>→</i></span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="controls">
+            <div class="ctrl-group">
+              <div class="ctrl-head"><b>JUGADOR 1</b><span>MARA</span></div>
+              <div class="keys">
+                <span class="kbd">W</span><span class="kbd">A</span><span class="kbd">S</span><span class="kbd">D</span><span class="key-lbl">moverse</span>
+                <span class="kbd wide">F</span><span class="key-lbl">atacar</span>
+                <span class="kbd wide">G</span><span class="key-lbl">esquivar</span>
+              </div>
+            </div>
+            <div class="ctrl-group">
+              <div class="ctrl-head"><b>JUGADOR 2</b><span>IKER</span></div>
+              <div class="keys">
+                <span class="kbd">←</span><span class="kbd">↑</span><span class="kbd">↓</span><span class="kbd">→</span><span class="key-lbl">moverse</span>
+                <span class="kbd wide">,</span><span class="key-lbl">atacar</span>
+                <span class="kbd wide">.</span><span class="key-lbl">esquivar</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="menu-foot">
+            <span><kbd>Esc</kbd> pausa</span>
+            <span><kbd>M</kbd> silenciar</span>
+            <span>Mando: stick · <kbd>X</kbd> atacar · <kbd>A</kbd> esquivar</span>
+            <span class="foot-tag">Campaña de 6 rondas + modo infinito</span>
+          </div>
+        </div>
+        <div class="menu-spacer"></div>
+      </div>
+      <div class="menu-credit">EL QUE ENTRA, SE QUEDA</div>
+    </section>
+
+    <!-- ================= PAUSE ================= -->
+    <section id="pause" class="overlay hidden">
+      <div class="panel">
+        <div class="panel-kicker">EN PAUSA</div>
+        <h2 class="panel-title">La plaza espera</h2>
+        <p class="panel-text">El pueblo no tiene prisa. Los cuchillos tampoco.</p>
+        <div class="panel-actions">
+          <button id="btn-resume" class="btn primary" type="button">Reanudar</button>
+          <button id="btn-restart" class="btn" type="button">Reiniciar ronda</button>
+          <button id="btn-quit" class="btn ghost" type="button">Volver al menú</button>
+        </div>
+        <div class="panel-hint"><kbd>Esc</kbd> para reanudar</div>
+      </div>
+    </section>
+
+    <!-- ================= GAME OVER ================= -->
+    <section id="gameover" class="overlay hidden">
+      <div class="panel danger">
+        <div class="panel-kicker">FIN DE LA NOCHE</div>
+        <h2 class="panel-title">El pueblo cobró su peaje</h2>
+        <p class="panel-text">Las campanas de Vado Negro vuelven a sonar. Otra noche, otros forasteros…</p>
+        <div id="go-stats" class="stats"></div>
+        <div class="panel-actions">
+          <button id="btn-retry" class="btn primary" type="button">Reintentar</button>
+          <button id="btn-go-menu" class="btn ghost" type="button">Volver al menú</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= VICTORY ================= -->
+    <section id="victory" class="overlay hidden">
+      <div class="panel gold">
+        <div class="panel-kicker">AMANECE EN VADO NEGRO</div>
+        <h2 class="panel-title">El que entra, se queda.<br><span>Pero hoy se fueron.</span></h2>
+        <p class="panel-text">El alcalde Bartolo yace entre los adoquines y su mazo ya no pesa. Mara e Iker cruzan el portón con la sortija del pueblo en el bolsillo. Al amanecer, la campana suena una sola vez.</p>
+        <div id="vic-stats" class="stats"></div>
+        <div class="panel-actions">
+          <button id="btn-again" class="btn primary" type="button">Jugar de nuevo</button>
+          <button id="btn-victory-menu" class="btn ghost" type="button">Volver al menú</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= LOADING ================= -->
+    <div id="loading">
+      <div class="load-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2.6 6.6L21 11l-6.4 2.4L12 20l-2.6-6.6L3 11l6.4-2.4z"/></svg></div>
+      <div class="load-title">FORASTEROS</div>
+      <div class="load-sub">ENTRANDO EN VADO NEGRO…</div>
+      <div class="load-bar"><i></i></div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
